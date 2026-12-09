@@ -1,11 +1,11 @@
-//! The glow on the edge a hover sidebar lies along. A faint glow runs the whole edge,
-//! tapering toward its ends. Near the pointer it swells like a water surface drawn toward
-//! a particle: the swell follows the pointer on springs, so it lags and settles with a
+//! The glow on the edge a hover sidebar lies along. Nothing shows until the pointer comes
+//! near; then a faint glow runs the whole edge, tapering toward its ends, and swells near
+//! the pointer like a water surface drawn toward a particle. Both grow as the pointer
+//! closes in. The swell follows the pointer on springs, so it lags and settles with a
 //! little wobble; it narrows and reaches further in as the pointer comes closer; and moving
 //! along the edge, it stretches out behind the pointer and tightens ahead of it. Once the
-//! sidebar floats in, the glow dissipates slowly under it. Under the
-//! swell, the panes bend toward the edge too, through the renderer's backdrop warp (see
-//! `vendor/gpui-wgpu`).
+//! sidebar floats in, the glow dissipates slowly under it. Under the swell, the panes bend
+//! toward the edge too, through the renderer's backdrop warp (see `vendor/gpui-wgpu`).
 use crate::{settings::SidebarEdge, ui::theme::Theme};
 use gpui::{
     AnyElement, BorderStyle, Corners, Edges, canvas, div, linear_color_stop, linear_gradient,
@@ -13,7 +13,8 @@ use gpui::{
 };
 use std::time::Instant;
 
-/// How brightly the edge glows away from the pointer, before tapering.
+/// How brightly the edge glows away from the pointer, with the pointer at the reveal
+/// distance, before tapering.
 const AMBIENT: f32 = 0.16;
 /// The share of the edge at each end over which the ambient glow tapers off.
 const TAPER: f32 = 0.22;
@@ -196,7 +197,8 @@ impl EdgeGlow {
         let swell = strength * (-(offset / width).powi(2)).exp();
         let ends = TAPER * length;
         let taper = smoothstep(at / ends) * smoothstep((length - at) / ends);
-        let ambient = AMBIENT * taper;
+        // The faint glow along the edge comes on with the swell, as the pointer nears.
+        let ambient = AMBIENT * taper * strength;
         let level = (ambient + swell * (1. - ambient)) * self.presence();
         let depth = (0.15 * taper + 0.85 * swell).min(1.);
         (level, depth)
@@ -345,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn it_dissipates_slowly_under_the_sidebar_and_comes_back_faint() {
+    fn it_dissipates_slowly_under_the_sidebar_and_comes_back_empty() {
         let mut glow = EdgeGlow::default();
         let start = Instant::now();
         glow.aim(400., 1.);
@@ -364,7 +366,10 @@ mod tests {
         run(&mut glow, now, 2.);
         assert!(!glow.gone());
         assert!(glow.swell() < 0.01, "no swell left behind");
-        assert!((glow.profile(400., 800.).0 - AMBIENT).abs() < 0.01);
+        assert!(
+            glow.profile(400., 800.).0 < 0.01,
+            "nothing, the pointer being away"
+        );
     }
 
     #[test]
@@ -378,14 +383,25 @@ mod tests {
     }
 
     #[test]
-    fn a_faint_glow_runs_the_edge_and_tapers_at_its_ends() {
-        let glow = EdgeGlow::default();
+    fn a_faint_glow_runs_the_edge_as_the_pointer_nears_and_tapers_at_its_ends() {
+        let mut glow = EdgeGlow::default();
+        assert_eq!(
+            glow.profile(400., 800.).0,
+            0.,
+            "nothing until the pointer comes near"
+        );
+        // The pointer near the far end, so the middle shows only the faint glow.
+        glow.aim(790., 0.5);
+        glow.advance(Instant::now(), true);
         let (ends, _) = glow.profile(0., 800.);
-        let (middle, _) = glow.profile(400., 800.);
+        let (middle, _) = glow.profile(300., 800.);
         let (near_end, _) = glow.profile(60., 800.);
-        assert_eq!(ends, 0.);
-        assert!((middle - AMBIENT).abs() < 1e-6);
+        assert!(ends < 1e-6, "{ends}");
+        assert!((middle - AMBIENT * 0.5).abs() < 1e-4, "{middle}");
         assert!(near_end > 0. && near_end < middle);
+        glow.aim(790., 1.);
+        glow.advance(Instant::now(), true);
+        assert!(glow.profile(300., 800.).0 > middle, "and grows as it nears");
     }
 
     #[test]
