@@ -11,6 +11,50 @@ rexia is unofficial and isn't affiliated with Superlogical.
 
 See [docs/parity.md](docs/parity.md) for how it compares with Rex for Mac.
 
+## Noctalia integration
+
+rexia follows Noctalia's palette, corner radius, borders, fonts, and
+accessibility settings, and reloads them whenever Noctalia's theme changes.
+
+### Palette
+
+rexia reads its palette from the first of:
+
+1. `$XDG_CONFIG_HOME/rexia/noctalia.toml` — written by Noctalia from a user
+   template. This is the file that keeps rexia in sync.
+2. Another enabled user template whose output has the same `mode` + `[colors]`
+   format.
+3. `$XDG_CONFIG_HOME/noctalia/colors.json` — Noctalia v4's legacy file.
+4. Noctalia's default dark palette.
+
+### Registering the template
+
+For rexia to track Noctalia's palette, register the bundled template as a user
+template in Noctalia. Run:
+
+```sh
+rexia --noctalia-template
+```
+
+It prints the TOML snippet to add to Noctalia's config. Create or edit
+`~/.config/noctalia/config.toml` with that snippet, then reload and apply:
+
+```sh
+noctalia msg config-reload
+noctalia msg templates-apply
+```
+
+You also need `enableUserTheming = true` under `[templates]` in Noctalia's
+`settings.json`. Once set, Noctalia runs `templates-apply` automatically on
+every theme change, and rexia's file watcher picks up the new colors within
+milliseconds.
+
+### Shell style
+
+rex also reads Noctalia's shell configuration (font, corner rounding, borders,
+shadows, animation, accessibility) at startup and whenever Noctalia changes it,
+via `noctalia msg config-get shell`.
+
 ## Install
 
 ```sh
