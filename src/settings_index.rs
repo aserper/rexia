@@ -25,7 +25,7 @@ pub fn group(path: &str) -> &'static str {
             || field.starts_with("tab_icon")
             || matches!(
                 field,
-                "trackpad_gestures" | "reveal_distance" | "bend_under_glow"
+                "trackpad_gestures" | "reveal_distance" | "glow_distance" | "bend_under_glow"
             )
         {
             "sidebar"
@@ -87,6 +87,11 @@ const NAMES: &[(&str, &str, &str)] = &[
         "interface.reveal_distance",
         "reveal-distance",
         "Sidebar reveal distance",
+    ),
+    (
+        "interface.glow_distance",
+        "glow-distance",
+        "Sidebar glow distance",
     ),
     (
         "interface.bend_under_glow",
@@ -566,6 +571,7 @@ pub fn number_range(path: &str) -> Option<(f64, f64, f64)> {
     Some(match path {
         "interface.sidebar_width" => (180., 480., 10.),
         "interface.reveal_distance" => (8., 96., 4.),
+        "interface.glow_distance" => (32., 400., 8.),
         "interface.tab_icons" => (0., 5., 1.),
         "interface.highlight_opacity" => (0.2, 1., 0.1),
         "interface.active_pane_opacity"
@@ -702,6 +708,9 @@ mod tests {
         );
         assert!(set(&defaults, "sidebar-edge", json!("above")).is_err());
         assert!(set(&defaults, "reveal-distance", json!(200)).is_err());
+        assert!(set(&defaults, "glow-distance", json!(500)).is_err());
+        let far = set(&defaults, "glow-distance", json!(240)).unwrap();
+        assert_eq!(far.interface.glow_distance, 240.);
         assert_eq!(search("sidebar position")[0].path, "interface.sidebar_edge");
         let split = set(&defaults, "terminal-by-mode", json!(true)).unwrap();
         let light = set(&split, "light-terminal-theme", json!("Catppuccin Latte")).unwrap();

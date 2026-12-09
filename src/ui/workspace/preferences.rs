@@ -1478,6 +1478,18 @@ impl Workspace {
                                 theme,
                                 cx,
                             ),
+                            self.slider_row(
+                                "glow-distance",
+                                "Glow distance",
+                                "How close to the edge the pointer comes before the edge starts to glow.",
+                                format!("{:.0} px", i.glow_distance),
+                                Slider::new((i.glow_distance - 32.) / 368., |s, f| {
+                                    s.interface.glow_distance = 32. + (f * 46.).round() * 8.
+                                })
+                                .stops(47),
+                                theme,
+                                cx,
+                            ),
                             self.toggle_row(
                                 "bend-under-glow",
                                 "Bend the panes under the glow",

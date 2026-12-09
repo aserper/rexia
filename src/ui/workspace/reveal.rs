@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 const REVEAL_FOR: Duration = Duration::from_secs(4);
 /// How far past the floating sidebar the pointer can stray before it hides.
 const SLACK: f32 = 12.;
-/// The glow starts this many reveal distances from the edge and brightens toward it.
-const GLOW_REACH: f32 = 4.;
+/// The least room the glow has to brighten in before the sidebar floats in.
+const GLOW_ROOM: f32 = 8.;
 /// How far the pointer moves along the edge before the glow is aimed again.
 const GLOW_STEP: f32 = 2.;
 /// The space between a floating sidebar and the window's edges.
@@ -184,7 +184,7 @@ impl Workspace {
             self.set_floating(true, cx);
             return;
         }
-        let glow = glow_at(distance, reach);
+        let glow = glow_at(distance, reach, interface.glow_distance);
         let along = self.edge_along(at);
         let followed = glow > 0. && (along - self.reveal.glow_along).abs() >= GLOW_STEP;
         if glow != self.reveal.glow || followed {
@@ -474,11 +474,10 @@ impl Workspace {
     }
 }
 
-/// The edge's glow with the pointer `distance` from it: none from `GLOW_REACH` reveal
-/// distances out, growing to full at the reveal distance, in steps of 5% so small moves
-/// don't redraw.
-fn glow_at(distance: f32, reach: f32) -> f32 {
-    let outer = reach * GLOW_REACH;
+/// The edge's glow with the pointer `distance` from it: none from `start` out, growing to
+/// full at the reveal distance `reach`, in steps of 5% so small moves don't redraw.
+fn glow_at(distance: f32, reach: f32, start: f32) -> f32 {
+    let outer = start.max(reach + GLOW_ROOM);
     let glow = ((outer - distance) / (outer - reach)).clamp(0., 1.);
     (glow * 20.).round() / 20.
 }
@@ -489,10 +488,14 @@ mod tests {
 
     #[test]
     fn the_glow_brightens_toward_the_reveal_distance() {
-        assert_eq!(glow_at(200., 24.), 0.);
-        assert_eq!(glow_at(96., 24.), 0.);
-        assert_eq!(glow_at(60., 24.), 0.5);
-        assert_eq!(glow_at(24., 24.), 1.);
-        assert!(glow_at(50., 24.) > glow_at(70., 24.));
+        assert_eq!(glow_at(200., 24., 96.), 0.);
+        assert_eq!(glow_at(96., 24., 96.), 0.);
+        assert_eq!(glow_at(60., 24., 96.), 0.5);
+        assert_eq!(glow_at(24., 24., 96.), 1.);
+        assert!(glow_at(50., 24., 96.) > glow_at(70., 24., 96.));
+        // A farther start brings the glow on sooner.
+        assert!(glow_at(150., 24., 300.) > 0.);
+        // One inside the reveal distance still leaves room to brighten.
+        assert_eq!(glow_at(30., 24., 10.), 0.25);
     }
 }

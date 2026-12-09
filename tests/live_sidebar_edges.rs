@@ -192,6 +192,17 @@ fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
     pointer(&mut h, 600., 400.);
     assert!(!revealed(&mut h));
     assert_eq!(h.workspace(|ws| ws.sidebar_glow()), 0., "no glow far away");
+    // Where the glow starts is a setting.
+    pointer(&mut h, 250., 400.);
+    assert_eq!(h.workspace(|ws| ws.sidebar_glow()), 0., "not yet at 250 px");
+    settings(&mut h, |s| s.interface.glow_distance = 300.);
+    pointer(&mut h, 251., 400.);
+    assert!(
+        h.workspace(|ws| ws.sidebar_glow()) > 0.,
+        "a farther glow distance reaches it"
+    );
+    settings(&mut h, |s| s.interface.glow_distance = 96.);
+    pointer(&mut h, 600., 400.);
     pointer(&mut h, 60., 400.);
     let glow = h.workspace(|ws| ws.sidebar_glow());
     assert!(glow > 0. && glow < 1., "a glow nearer the edge: {glow}");
