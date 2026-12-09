@@ -890,7 +890,9 @@ impl Workspace {
     ) -> AnyElement {
         let on = get(&self.settings);
         row(id, title, detail, theme)
+            .relative()
             .cursor_pointer()
+            .child(self.track_bounds(format!("setting:{id}"), cx))
             .child(switch(on, theme))
             .children(self.reset_setting_control(id, theme, cx))
             .on_click(cx.listener(move |ws, _, _, cx| ws.update_settings(|s| set(s, !on), cx)))

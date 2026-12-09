@@ -118,10 +118,11 @@ impl Theme {
     }
 
     /// Noctalia's theme with the chosen themes' colors in place of its own. A theme that
-    /// can't be found leaves Noctalia's colors.
+    /// can't be found leaves Noctalia's colors. The interface's theme can depend on whether
+    /// Noctalia is dark or light, and the terminal's on whether the interface is.
     pub fn resolve(noctalia: &NoctaliaTheme, choice: &ThemeChoice) -> Self {
-        let named = |name: &Option<String>| name.as_deref().and_then(crate::themes::find);
-        let mut theme = match named(&choice.interface) {
+        let named = |name: Option<&str>| name.and_then(crate::themes::find);
+        let mut theme = match named(choice.interface_for(noctalia.palette.dark)) {
             Some(chosen) => {
                 let mut themed = Self::from_noctalia(&NoctaliaTheme {
                     palette: crate::themes::interface_palette(&chosen.colors),
@@ -132,7 +133,7 @@ impl Theme {
             }
             None => Self::from_noctalia(noctalia),
         };
-        theme.terminal = match named(&choice.terminal) {
+        theme.terminal = match named(choice.terminal_for(theme.dark)) {
             Some(chosen) => chosen.colors,
             None => noctalia.palette.terminal_colors(),
         };
@@ -246,9 +247,113 @@ mod tests {
             &ThemeChoice {
                 interface: Some("No Such Theme".into()),
                 terminal: Some("No Such Theme".into()),
+                ..Default::default()
             },
         );
         assert_eq!(missing, Theme::from_noctalia(&noctalia));
+    }
+
+    #[test]
+    fn the_terminal_can_follow_the_interface_mode() {
+        let dark = NoctaliaTheme::default();
+        let light = NoctaliaTheme {
+            palette: Palette {
+                dark: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(dark.palette.dark);
+        let theme = |name: &str| crate::themes::find(name).unwrap().colors;
+        let by_mode = ThemeChoice {
+            terminal: Some("Dracula".into()),
+            terminal_by_mode: true,
+            light_terminal: Some("Catppuccin Latte".into()),
+            ..Default::default()
+        };
+        assert_eq!(Theme::resolve(&dark, &by_mode).terminal, theme("Dracula"));
+        assert_eq!(
+            Theme::resolve(&light, &by_mode).terminal,
+            theme("Catppuccin Latte")
+        );
+        // Noctalia in light mode, a theme in dark mode.
+        let noctalia_light = ThemeChoice {
+            light_terminal: None,
+            ..by_mode.clone()
+        };
+        assert_eq!(
+            Theme::resolve(&light, &noctalia_light).terminal,
+            light.palette.terminal_colors()
+        );
+        // Off, the light theme is kept but not used.
+        let off = ThemeChoice {
+            terminal_by_mode: false,
+            ..by_mode.clone()
+        };
+        assert_eq!(Theme::resolve(&light, &off).terminal, theme("Dracula"));
+        // A light interface theme makes the mode light too.
+        let light_interface = ThemeChoice {
+            interface: Some("Catppuccin Latte".into()),
+            ..by_mode
+        };
+        assert_eq!(
+            Theme::resolve(&dark, &light_interface).terminal,
+            theme("Catppuccin Latte")
+        );
+    }
+
+    #[test]
+    fn the_interface_can_follow_noctalias_mode() {
+        let dark = NoctaliaTheme::default();
+        let light = NoctaliaTheme {
+            palette: Palette {
+                dark: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let themed = |name: &str| {
+            let colors = crate::themes::find(name).unwrap().colors;
+            Theme::from_noctalia(&NoctaliaTheme {
+                palette: crate::themes::interface_palette(&colors),
+                ..Default::default()
+            })
+            .background
+        };
+        let by_mode = ThemeChoice {
+            interface: Some("Dracula".into()),
+            interface_by_mode: true,
+            light_interface: Some("Catppuccin Latte".into()),
+            terminal: Some("Dracula".into()),
+            terminal_by_mode: true,
+            light_terminal: Some("Catppuccin Latte".into()),
+        };
+        assert_eq!(
+            Theme::resolve(&dark, &by_mode).background,
+            themed("Dracula")
+        );
+        let in_light = Theme::resolve(&light, &by_mode);
+        assert_eq!(in_light.background, themed("Catppuccin Latte"));
+        assert_eq!(
+            in_light.terminal,
+            crate::themes::find("Catppuccin Latte").unwrap().colors,
+            "the terminal follows the interface into light mode"
+        );
+        // Noctalia in light mode, a theme in dark mode.
+        let noctalia_light = ThemeChoice {
+            light_interface: None,
+            ..by_mode.clone()
+        };
+        assert_eq!(
+            Theme::resolve(&light, &noctalia_light).background,
+            Theme::from_noctalia(&light).background
+        );
+        // Off, the light theme is kept but not used.
+        let off = ThemeChoice {
+            interface_by_mode: false,
+            ..by_mode
+        };
+        assert_eq!(Theme::resolve(&light, &off).background, themed("Dracula"));
     }
 
     #[test]

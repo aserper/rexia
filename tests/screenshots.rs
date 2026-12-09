@@ -445,6 +445,7 @@ fn workspace_shows_sessions_tabs_splits_and_floating_panes() {
             ThemeChoice {
                 interface: Some((*name).into()),
                 terminal: Some((*name).into()),
+                ..Default::default()
             },
         );
         let file = name.to_lowercase().replace(' ', "-");
@@ -457,6 +458,7 @@ fn workspace_shows_sessions_tabs_splits_and_floating_panes() {
             ThemeChoice {
                 interface: None,
                 terminal: Some((*first).into()),
+                ..Default::default()
             },
         );
         cx.update(|cx| {

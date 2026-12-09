@@ -402,9 +402,7 @@ impl Workspace {
             .ok();
             tasks.push(cx.spawn(async move |this, cx| {
                 while let Ok(noctalia) = received.recv_async().await {
-                    let applied = this.update(cx, |ws, cx| {
-                        ws.apply_theme(Theme::resolve(&noctalia, &ws.settings.themes), cx)
-                    });
+                    let applied = this.update(cx, |ws, cx| ws.apply_noctalia(noctalia, cx));
                     if applied.is_err() {
                         break;
                     }
@@ -599,6 +597,12 @@ impl Workspace {
                 .handle
                 .send(HostCommand::Visible(true));
         }
+    }
+
+    /// Take a new Noctalia theme, such as a switch to light mode, with the chosen themes.
+    pub fn apply_noctalia(&mut self, noctalia: noctalia::NoctaliaTheme, cx: &mut Context<Self>) {
+        let theme = Theme::resolve(&noctalia, &self.settings.themes);
+        self.apply_theme(theme, cx);
     }
 
     /// Restyle every window with `theme`, and send its terminal colors to the hosts.

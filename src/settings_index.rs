@@ -350,6 +350,26 @@ const NAMES: &[(&str, &str, &str)] = &[
     ),
     ("themes.interface", "interface-theme", "Interface theme"),
     ("themes.terminal", "terminal-theme", "Terminal theme"),
+    (
+        "themes.interface_by_mode",
+        "interface-by-mode",
+        "Different interface theme in light mode",
+    ),
+    (
+        "themes.light_interface",
+        "light-interface-theme",
+        "Interface theme in light mode",
+    ),
+    (
+        "themes.terminal_by_mode",
+        "terminal-by-mode",
+        "Different terminal theme in light mode",
+    ),
+    (
+        "themes.light_terminal",
+        "light-terminal-theme",
+        "Terminal theme in light mode",
+    ),
     ("client_label", "client-label", "Client name"),
     ("ssh_agent", "ssh-agent-socket", "SSH agent socket"),
     (
@@ -666,6 +686,23 @@ mod tests {
         assert_eq!(themed.themes.terminal.as_deref(), Some("Dracula"));
         assert!(set(&defaults, "interface-theme", json!("No Such Theme")).is_err());
         assert_eq!(search("terminal theme")[0].path, "themes.terminal");
+        let split = set(&defaults, "terminal-by-mode", json!(true)).unwrap();
+        let light = set(&split, "light-terminal-theme", json!("Catppuccin Latte")).unwrap();
+        assert_eq!(light.themes.terminal_for(false), Some("Catppuccin Latte"));
+        assert!(set(&split, "light-terminal-theme", json!("No Such Theme")).is_err());
+        assert_eq!(
+            search("different terminal theme in light mode")[0].path,
+            "themes.terminal_by_mode"
+        );
+        let split = set(&defaults, "interface-by-mode", json!(true)).unwrap();
+        let light = set(&split, "light-interface-theme", json!("Catppuccin Latte")).unwrap();
+        assert_eq!(light.themes.interface_for(false), Some("Catppuccin Latte"));
+        assert_eq!(light.themes.interface_for(true), None);
+        assert!(set(&split, "light-interface-theme", json!("No Such Theme")).is_err());
+        assert_eq!(
+            search("different interface theme")[0].path,
+            "themes.interface_by_mode"
+        );
         let changed = set(&defaults, "terminal.font_size", json!(19.)).unwrap();
         assert!(changed.terminal.font_size.is_some());
         assert_eq!(

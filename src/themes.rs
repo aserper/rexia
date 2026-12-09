@@ -18,8 +18,53 @@ const BUILT_IN: &str = include_str!("../assets/themes/ghostty.themes");
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThemeChoice {
+    /// The interface's theme, or its theme in dark mode with `interface_by_mode`.
     pub interface: Option<String>,
+    /// The terminal's theme, or its theme in dark mode with `terminal_by_mode`.
     pub terminal: Option<String>,
+    /// The interface follows Noctalia's mode: `interface` in dark mode and
+    /// `light_interface` in light mode.
+    pub interface_by_mode: bool,
+    pub light_interface: Option<String>,
+    /// The terminal follows the interface's mode: `terminal` in dark mode and
+    /// `light_terminal` in light mode.
+    pub terminal_by_mode: bool,
+    pub light_terminal: Option<String>,
+}
+
+impl ThemeChoice {
+    /// The interface's theme while Noctalia is dark or light.
+    pub fn interface_for(&self, dark: bool) -> Option<&str> {
+        by_mode(
+            self.interface_by_mode,
+            dark,
+            &self.interface,
+            &self.light_interface,
+        )
+    }
+
+    /// The terminal's theme while the interface is dark or light.
+    pub fn terminal_for(&self, dark: bool) -> Option<&str> {
+        by_mode(
+            self.terminal_by_mode,
+            dark,
+            &self.terminal,
+            &self.light_terminal,
+        )
+    }
+}
+
+fn by_mode<'a>(
+    on: bool,
+    dark: bool,
+    dark_theme: &'a Option<String>,
+    light_theme: &'a Option<String>,
+) -> Option<&'a str> {
+    if on && !dark {
+        light_theme.as_deref()
+    } else {
+        dark_theme.as_deref()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

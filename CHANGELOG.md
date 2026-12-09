@@ -7,6 +7,13 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Themes › Different theme in light mode, for the interface and for
+  the terminal. Each can take one theme in dark mode and another in light mode,
+  and switches when Noctalia does. The interface follows Noctalia's mode, and
+  the terminal follows the interface's.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

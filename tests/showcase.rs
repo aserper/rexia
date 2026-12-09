@@ -507,6 +507,7 @@ impl Look {
             themes: ThemeChoice {
                 interface: Some(self.theme.into()),
                 terminal: Some(self.theme.into()),
+                ..Default::default()
             },
             interface: InterfaceSettings {
                 toolbar_layout: self.toolbar,
@@ -717,6 +718,7 @@ fn showcase_renders_randomized_looks() {
             &ThemeChoice {
                 interface: Some(look.theme.into()),
                 terminal: Some(look.theme.into()),
+                ..Default::default()
             },
         );
         cx.update(|cx| cx.set_global(theme));

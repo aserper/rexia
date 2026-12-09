@@ -1,6 +1,7 @@
 //! Settings › Themes: what the interface and the terminal take their colors from, each
-//! Noctalia or a theme, chosen from strips of theme cards as in Rex. One search narrows both
-//! strips. Ghostty and iTerm theme files import as custom themes.
+//! Noctalia or a theme, chosen from strips of theme cards as in Rex. Each can take one theme
+//! in dark mode and another in light mode. One search narrows every strip.
+//! Ghostty and iTerm theme files import as custom themes.
 use super::{
     Workspace,
     overlay::Overlay,
@@ -8,6 +9,7 @@ use super::{
 };
 use crate::{
     noctalia::{TerminalColors, palette::mix},
+    settings::Settings,
     themes::{self, Theme as ColorTheme},
     ui::theme::{Theme, color},
 };
@@ -23,33 +25,55 @@ const STRIP_LIMIT: usize = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     Interface,
+    LightInterface,
     Terminal,
+    LightTerminal,
 }
 
 impl Target {
     fn key(self) -> &'static str {
         match self {
             Target::Interface => "interface",
+            Target::LightInterface => "light-interface",
             Target::Terminal => "terminal",
+            Target::LightTerminal => "light-terminal",
         }
     }
 
     fn chosen(self, choice: &themes::ThemeChoice) -> Option<&str> {
         match self {
             Target::Interface => choice.interface.as_deref(),
+            Target::LightInterface => choice.light_interface.as_deref(),
             Target::Terminal => choice.terminal.as_deref(),
+            Target::LightTerminal => choice.light_terminal.as_deref(),
         }
     }
 
     fn choose(self, choice: &mut themes::ThemeChoice, name: Option<String>) {
         match self {
             Target::Interface => choice.interface = name,
+            Target::LightInterface => choice.light_interface = name,
             Target::Terminal => choice.terminal = name,
+            Target::LightTerminal => choice.light_terminal = name,
         }
     }
 }
 
+/// A strip that can split by mode, for `mode_groups`. Turning the toggle on starts light
+/// mode on the dark mode theme, so nothing changes until another is chosen.
+struct ModeGroups {
+    /// The heading, then the headings for dark and light mode.
+    headings: [&'static str; 3],
+    toggle: &'static str,
+    get: fn(&Settings) -> bool,
+    set: fn(&mut Settings, bool),
+    dark: Target,
+    light: Target,
+    preview: Preview,
+}
+
 /// What a card shows of a theme: its background with its text, accent and palette.
+#[derive(Clone, Copy)]
 struct Preview {
     background: u32,
     foreground: u32,
@@ -215,25 +239,59 @@ impl Workspace {
                 .child(page.theme_filter.clone())
                 .into_any_element(),
         ];
-        for (target, heading) in [
-            (Target::Interface, "Interface"),
-            (Target::Terminal, "Terminal"),
-        ] {
-            let noctalia_preview = match target {
-                Target::Interface => Preview {
-                    background: noctalia.surface,
-                    foreground: noctalia.on_surface,
-                    accent: noctalia.primary,
-                    dots: Preview::of(&noctalia.terminal_colors()).dots,
+        let interface_preview = Preview {
+            background: noctalia.surface,
+            foreground: noctalia.on_surface,
+            accent: noctalia.primary,
+            dots: Preview::of(&noctalia.terminal_colors()).dots,
+        };
+        let terminal_preview = Preview::of(&noctalia.terminal_colors());
+        rows.extend(self.mode_groups(
+            ModeGroups {
+                headings: [
+                    "Interface",
+                    "Interface in Dark Mode",
+                    "Interface in Light Mode",
+                ],
+                toggle: "interface-by-mode",
+                get: |s| s.themes.interface_by_mode,
+                set: |s, on| {
+                    if on && !s.themes.interface_by_mode {
+                        s.themes.light_interface = s.themes.interface.clone();
+                    }
+                    s.themes.interface_by_mode = on;
                 },
-                Target::Terminal => Preview::of(&noctalia.terminal_colors()),
-            };
-            rows.push(settings_group(
-                Some(heading),
-                vec![self.theme_strip(target, noctalia_preview, &found, theme, cx)],
-                theme,
-            ));
-        }
+                dark: Target::Interface,
+                light: Target::LightInterface,
+                preview: interface_preview,
+            },
+            &found,
+            theme,
+            cx,
+        ));
+        rows.extend(self.mode_groups(
+            ModeGroups {
+                headings: [
+                    "Terminal",
+                    "Terminal in Dark Mode",
+                    "Terminal in Light Mode",
+                ],
+                toggle: "terminal-by-mode",
+                get: |s| s.themes.terminal_by_mode,
+                set: |s, on| {
+                    if on && !s.themes.terminal_by_mode {
+                        s.themes.light_terminal = s.themes.terminal.clone();
+                    }
+                    s.themes.terminal_by_mode = on;
+                },
+                dark: Target::Terminal,
+                light: Target::LightTerminal,
+                preview: terminal_preview,
+            },
+            &found,
+            theme,
+            cx,
+        ));
         rows.push(settings_group(
             Some("Import Theme"),
             vec![
@@ -282,6 +340,49 @@ impl Workspace {
             rows.push(settings_group(Some("Custom Themes"), custom, theme));
         }
         rows
+    }
+
+    /// The interface's or the terminal's strip, with a toggle that splits it into one for
+    /// dark mode and one for light mode.
+    fn mode_groups(
+        &self,
+        groups: ModeGroups,
+        found: &[&ColorTheme],
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let ModeGroups {
+            headings: [heading, dark_heading, light_heading],
+            toggle,
+            get,
+            set,
+            dark,
+            light,
+            preview,
+        } = groups;
+        let by_mode = get(&self.settings);
+        let toggle = self.toggle_row(
+            toggle,
+            "Different theme in light mode",
+            "",
+            get,
+            set,
+            theme,
+            cx,
+        );
+        let dark_strip = self.theme_strip(dark, preview, found, theme, cx);
+        if !by_mode {
+            return vec![settings_group(
+                Some(heading),
+                vec![toggle, dark_strip],
+                theme,
+            )];
+        }
+        let light_strip = self.theme_strip(light, preview, found, theme, cx);
+        vec![
+            settings_group(Some(dark_heading), vec![toggle, dark_strip], theme),
+            settings_group(Some(light_heading), vec![light_strip], theme),
+        ]
     }
 
     /// Noctalia's card, then the chosen theme's, then the rest that match the search.
