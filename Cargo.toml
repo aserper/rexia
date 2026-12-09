@@ -56,3 +56,4 @@ debug = false
 [patch.crates-io]
 ghostty-vt = { path = "vendor/ghostty-vt" }
 gpui-pre-linux = { path = "vendor/gpui-linux" }
+gpui-pre-wgpu = { path = "vendor/gpui-wgpu" }
