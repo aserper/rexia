@@ -1,5 +1,8 @@
 // Modified for gpui-pre (snapshot of zed@d2a4fb6): adapt device queues and sRGB detection to wgpu 30.0.1.
-use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+use crate::{
+    CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext,
+    backdrop_warp::{self, BackdropWarp},
+};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
@@ -195,6 +198,7 @@ struct WgpuResources {
     path_intermediate_view: Option<wgpu::TextureView>,
     path_msaa_texture: Option<wgpu::Texture>,
     path_msaa_view: Option<wgpu::TextureView>,
+    backdrop_warp: BackdropWarp,
 }
 
 struct CachedTextureBindGroup {
@@ -461,8 +465,14 @@ impl WgpuRenderer {
             );
         }
 
+        // Copyable where the driver allows, so a backdrop warp can read what's drawn.
+        let usage = if surface_caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+        };
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format: surface_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -1221,9 +1231,14 @@ impl WgpuRenderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let premultiplied_alpha =
             self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
+        let copyable = self
+            .surface_config
+            .usage
+            .contains(wgpu::TextureUsages::COPY_SRC);
         if let Err(error) = core.render_frame(
             scene,
             &frame_view,
+            copyable.then_some(&frame.texture),
             size,
             premultiplied_alpha,
             wgpu::Color::TRANSPARENT,
@@ -1361,6 +1376,7 @@ impl WgpuRendererCore {
             ],
         });
         let max_texture_size = device.limits().max_texture_dimension_2d;
+        let backdrop_warp = BackdropWarp::new(&device, target_format);
 
         Self {
             resources: WgpuResources {
@@ -1378,6 +1394,7 @@ impl WgpuRendererCore {
                 path_intermediate_view: None,
                 path_msaa_texture: None,
                 path_msaa_view: None,
+                backdrop_warp,
             },
             atlas,
             path_globals_offset,
@@ -1439,10 +1456,13 @@ impl WgpuRendererCore {
         resources.path_msaa_view = path_msaa_view;
     }
 
+    /// `target` is the texture behind `target_view` when it can be copied from, for a
+    /// backdrop warp; without it, warps are left out.
     fn render_frame(
         &mut self,
         scene: &Scene,
         target_view: &wgpu::TextureView,
+        target: Option<&wgpu::Texture>,
         size: Size<DevicePixels>,
         premultiplied_alpha: bool,
         clear_color: wgpu::Color,
@@ -1493,7 +1513,7 @@ impl WgpuRendererCore {
             bytemuck::bytes_of(&gamma_params),
         );
 
-        self.record_frame(scene, target_view, clear_color)
+        self.record_frame(scene, target_view, target, clear_color)
             .inspect_err(|_| {
                 // Queue writes are staged before encoding; flush them even if the frame fails.
                 self.resources.queue.submit(std::iter::empty());
@@ -1504,8 +1524,10 @@ impl WgpuRendererCore {
         &mut self,
         scene: &Scene,
         frame_view: &wgpu::TextureView,
+        frame: Option<&wgpu::Texture>,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
+        let mut warped = false;
         let mut instance_offset = 0;
         let instance_bindings = self
             .write_instances(scene, &mut instance_offset)
@@ -1548,12 +1570,50 @@ impl WgpuRendererCore {
 
             for batch in scene.batches() {
                 match batch {
-                    PrimitiveBatch::Quads(range) => self.draw_instances(
-                        &instance_bindings.quads,
-                        &self.resources().pipelines.quads,
-                        instance_range(range),
-                        &mut pass,
-                    ),
+                    // A backdrop warp rides on a marked quad: the quads before it draw,
+                    // then the strip under it is copied and drawn back warped.
+                    PrimitiveBatch::Quads(range) => {
+                        let mut start = range.start;
+                        for index in range.clone() {
+                            let Some(request) = backdrop_warp::Request::of(&scene.quads[index])
+                            else {
+                                continue;
+                            };
+                            self.draw_instances(
+                                &instance_bindings.quads,
+                                &self.resources().pipelines.quads,
+                                instance_range(start..index),
+                                &mut pass,
+                            );
+                            start = index + 1;
+                            let Some(frame) = frame.filter(|_| !warped) else {
+                                continue;
+                            };
+                            warped = true;
+                            drop(pass);
+                            let WgpuResources {
+                                device,
+                                queue,
+                                backdrop_warp,
+                                ..
+                            } = &mut self.resources;
+                            backdrop_warp.apply(
+                                device,
+                                queue,
+                                &mut encoder,
+                                frame,
+                                frame_view,
+                                request,
+                            );
+                            pass = continue_pass(&mut encoder, frame_view);
+                        }
+                        self.draw_instances(
+                            &instance_bindings.quads,
+                            &self.resources().pipelines.quads,
+                            instance_range(start..range.end),
+                            &mut pass,
+                        );
+                    }
                     PrimitiveBatch::Shadows(range) => self.draw_instances(
                         &instance_bindings.shadows,
                         &self.resources().pipelines.shadows,
@@ -1573,20 +1633,7 @@ impl WgpuRendererCore {
                             &mut instance_offset,
                         )?;
 
-                        pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("main_pass_continued"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: frame_view,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Load,
-                                    store: wgpu::StoreOp::Store,
-                                },
-                                depth_slice: None,
-                            })],
-                            depth_stencil_attachment: None,
-                            ..Default::default()
-                        });
+                        pass = continue_pass(&mut encoder, frame_view);
 
                         if rasterized {
                             self.draw_paths_from_intermediate(
@@ -2430,14 +2477,13 @@ impl WgpuHeadlessRenderer {
     fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
         self.check_gpu_errors()?;
         self.ensure_render_target(size)?;
-        let view = self
+        let target = self
             .render_target
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?
-            .view
-            .clone();
+            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+        let (view, texture) = (target.view.clone(), target.texture.clone());
         self.core
-            .render_frame(scene, &view, size, false, wgpu::Color::BLACK)?;
+            .render_frame(scene, &view, Some(&texture), size, false, wgpu::Color::BLACK)?;
         Ok(())
     }
 
@@ -2578,6 +2624,27 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
 
 fn instance_range(range: Range<usize>) -> Range<u32> {
     range.start as u32..range.end as u32
+}
+
+/// The main pass again after a break, keeping what's drawn.
+fn continue_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    frame_view: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("main_pass_continued"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: frame_view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: None,
+        ..Default::default()
+    })
 }
 
 #[cfg(not(target_family = "wasm"))]

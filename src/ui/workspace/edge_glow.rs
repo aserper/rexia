@@ -2,9 +2,14 @@
 //! tapering toward its ends. Near the pointer it swells like a water surface drawn toward
 //! a particle: the swell follows the pointer on springs, so it lags and settles with a
 //! little wobble; it narrows and reaches further in as the pointer comes closer; and moving
-//! along the edge, it stretches out behind the pointer and tightens ahead of it.
+//! along the edge, it stretches out behind the pointer and tightens ahead of it. Under the
+//! swell, the panes bend toward the edge too, through the renderer's backdrop warp (see
+//! `vendor/gpui-wgpu`).
 use crate::{settings::SidebarEdge, ui::theme::Theme};
-use gpui::{AnyElement, div, linear_color_stop, linear_gradient, prelude::*, px};
+use gpui::{
+    AnyElement, BorderStyle, Corners, Edges, canvas, div, linear_color_stop, linear_gradient,
+    prelude::*, px, quad,
+};
 use std::time::Instant;
 
 /// How brightly the edge glows away from the pointer, before tapering.
@@ -131,6 +136,11 @@ impl EdgeGlow {
         !settled
     }
 
+    /// The swell's width either side of its center, before any stretch.
+    fn width(&self) -> f32 {
+        WIDE + (NARROW - WIDE) * self.strength.value.clamp(0., 1.)
+    }
+
     /// The glow `at` a point along an edge `length` long: how bright, from 0 to 1, and how
     /// far into the window it reaches, as a share of the deepest.
     fn profile(&self, at: f32, length: f32) -> (f32, f32) {
@@ -139,7 +149,7 @@ impl EdgeGlow {
         let velocity = self.center.velocity;
         let stretch = (velocity.abs() / STRETCH_SPEED).min(1.);
         let behind = offset * velocity < 0.;
-        let width = (WIDE + (NARROW - WIDE) * strength)
+        let width = self.width()
             * if behind {
                 1. + 1.5 * stretch
             } else {
@@ -155,8 +165,8 @@ impl EdgeGlow {
     }
 
     /// The glow along `edge`, `length` long, drawn as slices that each fade into the
-    /// window; GPUI draws only linear gradients.
-    pub fn render(&self, edge: SidebarEdge, length: f32, theme: &Theme) -> AnyElement {
+    /// window; GPUI draws only linear gradients. With `bend`, the panes under it bend too.
+    pub fn render(&self, edge: SidebarEdge, length: f32, bend: bool, theme: &Theme) -> AnyElement {
         let angle = match edge {
             SidebarEdge::Left => 90.,
             SidebarEdge::Right => 270.,
@@ -192,8 +202,54 @@ impl EdgeGlow {
         div()
             .absolute()
             .inset_0()
+            .children(bend.then(|| self.render_warp(edge)).flatten())
             .children(slices)
             .into_any_element()
+    }
+
+    /// The strip under the swell, which the renderer redraws bent toward the edge. It's
+    /// asked for with a marked quad, painted before the glow so the glow lies over it.
+    fn render_warp(&self, edge: SidebarEdge) -> Option<AnyElement> {
+        let strength = self.strength.value.clamp(0., 1.);
+        if strength < 0.01 {
+            return None;
+        }
+        let code = match edge {
+            SidebarEdge::Left => 0,
+            SidebarEdge::Right => 1,
+            SidebarEdge::Top => 2,
+            SidebarEdge::Bottom => 3,
+        };
+        let (center, width) = (self.center.value, self.width());
+        let depth = px(DEEPEST);
+        Some(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    window.paint_quad(quad(
+                        bounds,
+                        Corners {
+                            top_left: px(center),
+                            top_right: px(width),
+                            bottom_right: px(0.),
+                            bottom_left: px(0.),
+                        },
+                        gpui::black(),
+                        Edges::default(),
+                        gpui_wgpu::backdrop_warp_marker(code, strength),
+                        BorderStyle::Solid,
+                    ));
+                },
+            )
+            .absolute()
+            .map(|d| match edge {
+                SidebarEdge::Left => d.left_0().top_0().bottom_0().w(depth),
+                SidebarEdge::Right => d.right_0().top_0().bottom_0().w(depth),
+                SidebarEdge::Top => d.top_0().left_0().right_0().h(depth),
+                SidebarEdge::Bottom => d.bottom_0().left_0().right_0().h(depth),
+            })
+            .into_any_element(),
+        )
     }
 }
 

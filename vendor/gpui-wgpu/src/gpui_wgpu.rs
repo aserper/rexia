@@ -1,8 +1,10 @@
+mod backdrop_warp;
 mod cosmic_text_system;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;
 
+pub use backdrop_warp::marker as backdrop_warp_marker;
 pub use cosmic_text_system::*;
 pub use wgpu;
 pub use wgpu_atlas::*;

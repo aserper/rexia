@@ -19,6 +19,9 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sidebar behavior On hover: the window's edge glows as the pointer nears it,
   and within the reveal distance the sidebar floats over the panes. Hidden
   shows it only with Reveal Sidebar.
+- Under the edge's glow, the panes bend toward the edge like water drawn to the
+  pointer. Settings › Interface › Sidebar › Bend the panes under the glow turns
+  it off.
 
 ### Changed
 

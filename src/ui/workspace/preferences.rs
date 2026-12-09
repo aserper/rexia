@@ -1465,18 +1465,29 @@ impl Workspace {
                             theme,
                             cx,
                         )),
-                        SidebarBehavior::Hover => rows.push(self.slider_row(
-                            "reveal-distance",
-                            "Reveal distance",
-                            "How close to the edge the pointer comes before the sidebar shows.",
-                            format!("{:.0} px", i.reveal_distance),
-                            Slider::new((i.reveal_distance - 8.) / 88., |s, f| {
-                                s.interface.reveal_distance = 8. + (f * 22.).round() * 4.
-                            })
-                            .stops(23),
-                            theme,
-                            cx,
-                        )),
+                        SidebarBehavior::Hover => rows.extend([
+                            self.slider_row(
+                                "reveal-distance",
+                                "Reveal distance",
+                                "How close to the edge the pointer comes before the sidebar shows.",
+                                format!("{:.0} px", i.reveal_distance),
+                                Slider::new((i.reveal_distance - 8.) / 88., |s, f| {
+                                    s.interface.reveal_distance = 8. + (f * 22.).round() * 4.
+                                })
+                                .stops(23),
+                                theme,
+                                cx,
+                            ),
+                            self.toggle_row(
+                                "bend-under-glow",
+                                "Bend the panes under the glow",
+                                "",
+                                |s| s.interface.bend_under_glow,
+                                |s, v| s.interface.bend_under_glow = v,
+                                theme,
+                                cx,
+                            ),
+                        ]),
                         SidebarBehavior::Hidden => {}
                     }
                     rows.extend([

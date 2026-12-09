@@ -303,7 +303,8 @@ impl Workspace {
         } else {
             size.height
         });
-        Some(self.reveal.edge_glow.render(edge, length, theme))
+        let bend = self.settings.interface.bend_under_glow;
+        Some(self.reveal.edge_glow.render(edge, length, bend, theme))
     }
 
     /// `client.pane_header.reveal`: show the focused pane's header for a moment.

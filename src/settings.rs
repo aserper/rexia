@@ -469,6 +469,8 @@ pub struct InterfaceSettings {
     pub sidebar_behavior: SidebarBehavior,
     /// How close to its edge, in pixels, the pointer brings a sidebar shown on hover.
     pub reveal_distance: f32,
+    /// The panes bend toward the edge under a hover sidebar's glow.
+    pub bend_under_glow: bool,
     /// The edge Toggle Sidebar Position goes to: a side from the top or bottom, and back.
     #[serde(alias = "vertical_side")]
     pub toggle_edge: SidebarEdge,
@@ -516,6 +518,7 @@ impl Default for InterfaceSettings {
             sidebar_edge: SidebarEdge::Left,
             sidebar_behavior: SidebarBehavior::Always,
             reveal_distance: 24.,
+            bend_under_glow: true,
             toggle_edge: SidebarEdge::Top,
             animation: AnimationStyle::Natural,
             quick_switcher: false,

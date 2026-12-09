@@ -59,6 +59,29 @@ fn frames(h: &mut Harness, ms: u64) {
     }
 }
 
+/// How many pixels clearly differ between two screenshots inside `area`, given in window
+/// coordinates as x, y, width, height.
+fn differing(a: &std::path::Path, b: &std::path::Path, area: (f32, f32, f32, f32)) -> usize {
+    let (a, b) = (
+        image::open(a).unwrap().to_rgba8(),
+        image::open(b).unwrap().to_rgba8(),
+    );
+    let scale = a.width() as f32 / WIDTH;
+    let (x, y, w, h) = area;
+    let pixels = |v: f32| (v * scale) as u32;
+    let mut count = 0;
+    for py in pixels(y)..pixels(y + h) {
+        for px in pixels(x)..pixels(x + w) {
+            // Copying the strip and drawing it back may round a channel by one.
+            let (pa, pb) = (a.get_pixel(px, py).0, b.get_pixel(px, py).0);
+            if pa.iter().zip(pb).any(|(x, y)| x.abs_diff(y) > 8) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
 fn revealed(h: &mut Harness) -> bool {
     h.workspace(|ws| ws.sidebar_revealed())
 }
@@ -155,6 +178,17 @@ fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
     panes(&mut h, "panes across the window", |x, y, _, _| {
         x < 10. && y < 10.
     });
+    // Text all down the pane, so the panes bending under the glow shows.
+    h.type_text("cat /etc/services");
+    h.press("enter");
+    h.wait("text down the pane", |m| {
+        (focused_text(m)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count()
+            > 30)
+            .then_some(())
+    });
     pointer(&mut h, 600., 400.);
     assert!(!revealed(&mut h));
     assert_eq!(h.workspace(|ws| ws.sidebar_glow()), 0., "no glow far away");
@@ -163,7 +197,20 @@ fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
     assert!(glow > 0. && glow < 1., "a glow nearer the edge: {glow}");
     assert!(!revealed(&mut h));
     frames(&mut h, 600);
-    h.screenshot("sidebar-glow");
+    let bent = h.screenshot("sidebar-glow");
+    settings(&mut h, |s| s.interface.bend_under_glow = false);
+    frames(&mut h, 100);
+    let flat = h.screenshot("sidebar-glow-flat");
+    let under = differing(&bent, &flat, (0., 340., 80., 120.));
+    // The swell's tail reaches about 330 px either side of the pointer at this strength.
+    let away = differing(&bent, &flat, (0., 745., 80., 45.));
+    let elsewhere = differing(&bent, &flat, (600., 300., 200., 200.));
+    println!(
+        "bend: {under} pixels differ under the swell, {away} away from it, {elsewhere} elsewhere"
+    );
+    assert!(under > 200, "the panes bend under the swell");
+    assert_eq!(away, 0, "and nowhere else");
+    settings(&mut h, |s| s.interface.bend_under_glow = true);
     // Sliding along the edge, the swell trails the pointer, stretched out behind it.
     for y in [440., 480., 520., 560.] {
         pointer(&mut h, 60., y);

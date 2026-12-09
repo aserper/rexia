@@ -23,7 +23,10 @@ pub fn group(path: &str) -> &'static str {
         } else if field.starts_with("sidebar")
             || field.starts_with("activity_")
             || field.starts_with("tab_icon")
-            || matches!(field, "trackpad_gestures" | "reveal_distance")
+            || matches!(
+                field,
+                "trackpad_gestures" | "reveal_distance" | "bend_under_glow"
+            )
         {
             "sidebar"
         } else if matches!(field, "focus_follows_mouse" | "autobalance_splits") {
@@ -84,6 +87,11 @@ const NAMES: &[(&str, &str, &str)] = &[
         "interface.reveal_distance",
         "reveal-distance",
         "Sidebar reveal distance",
+    ),
+    (
+        "interface.bend_under_glow",
+        "bend-under-glow",
+        "Bend the panes under the glow",
     ),
     ("interface.animation", "animation-style", "Animation style"),
     (
