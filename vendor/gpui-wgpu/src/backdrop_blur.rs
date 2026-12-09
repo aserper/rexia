@@ -1,6 +1,8 @@
 //! Backdrop blur, a rexia addition: a quad painted with `backdrop_blur_marker()` asks the
 //! renderer to blur what's already drawn under it, clipped to the quad's top left corner
-//! radius, as the compositor blurs what's behind a translucent window. How it blurs is the
+//! radius, as the compositor blurs what's behind a translucent window. The marker's alpha,
+//! which GPUI scales by the element's opacity, is how much of the blur shows, so the blur
+//! fades with whatever fades over it. How it blurs is the
 //! style set with `set_backdrop_blur_style`, the same for every window: the compositor's
 //! dual Kawase passes and offset, then its noise, saturation, brightness and contrast.
 //! Like the warp, the request rides on an ordinary quad that's never drawn; with no style
@@ -57,6 +59,7 @@ pub(crate) struct Request {
     width: f32,
     height: f32,
     radius: f32,
+    amount: f32,
 }
 
 impl Request {
@@ -72,6 +75,7 @@ impl Request {
             width: bounds.size.width.0,
             height: bounds.size.height.0,
             radius: quad.corner_radii.top_left.0,
+            amount: color.a,
         })
     }
 
@@ -96,6 +100,8 @@ struct Uniform {
     saturation: f32,
     brightness: f32,
     contrast: f32,
+    amount: f32,
+    _pad: [f32; 3],
 }
 
 /// The textures one blur works in: the copy, then each halving.
@@ -151,6 +157,16 @@ impl BackdropBlur {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -288,6 +304,8 @@ impl BackdropBlur {
             saturation: style.saturation,
             brightness: style.brightness,
             contrast: style.contrast,
+            amount: request.amount,
+            _pad: [0.; 3],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         self.prepare_levels(device, (width, height), passes);
@@ -295,6 +313,7 @@ impl BackdropBlur {
             return;
         };
         let (layout, sampler, uniform) = (&self.layout, &self.sampler, &self.uniform);
+        let sharp = &levels.views[0];
         let bind = |view: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("backdrop_blur_bind_group"),
@@ -311,6 +330,10 @@ impl BackdropBlur {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(sharp),
                     },
                 ],
             })

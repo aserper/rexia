@@ -124,7 +124,12 @@ impl Workspace {
 
     /// Something in the floating sidebar is in use, so it stays while the pointer is away.
     fn sidebar_held(&self) -> bool {
-        self.host_filter_open
+        let sliding_in = self
+            .reveal
+            .slide
+            .is_some_and(|slide| slide.showing && slide.running());
+        sliding_in
+            || self.host_filter_open
             || self.moving.is_some()
             || self.context_menu.is_some()
             || !self.filter.query.trim().is_empty()
@@ -134,14 +139,26 @@ impl Workspace {
                 .is_some_and(|until| Instant::now() < until)
     }
 
+    /// Where the floating sidebar rests, with the gap between it and the window's edge:
+    /// left, top, right, bottom. It's where the sidebar will be, not where a slide has it
+    /// now, so moving the pointer while it slides in doesn't hide it.
+    fn sidebar_rest(&self) -> (f32, f32, f32, f32) {
+        let window = self.reveal.window;
+        let (width, height) = (f32::from(window.width), f32::from(window.height));
+        let side = FLOAT_MARGIN + self.sidebar_width();
+        let bar = FLOAT_MARGIN + self.sidebar_bar_height();
+        match self.settings.interface.sidebar_edge {
+            SidebarEdge::Left => (0., 0., side, height),
+            SidebarEdge::Right => (width - side, 0., width, height),
+            SidebarEdge::Top => (0., 0., width, bar),
+            SidebarEdge::Bottom => (0., height - bar, width, height),
+        }
+    }
+
     fn pointer_on_sidebar(&self, at: Point<Pixels>) -> bool {
-        self.element_bounds("sidebar-float").is_some_and(|bounds| {
-            let slack = px(SLACK);
-            at.x >= bounds.left() - slack
-                && at.x <= bounds.right() + slack
-                && at.y >= bounds.top() - slack
-                && at.y <= bounds.bottom() + slack
-        })
+        let (left, top, right, bottom) = self.sidebar_rest();
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        x >= left - SLACK && x <= right + SLACK && y >= top - SLACK && y <= bottom + SLACK
     }
 
     /// The pointer moved: near the edge, a hover sidebar glows and then floats in; once
@@ -196,12 +213,13 @@ impl Workspace {
             return;
         }
         self.reveal.sidebar = shown;
+        // The glow dissipates slowly under the sidebar, and comes back faint after it.
+        self.reveal.glow = 0.;
         if shown {
-            // The swell is under the sidebar now; a new one rises once it's gone.
-            self.reveal.glow = 0.;
-            self.reveal.edge_glow.clear();
+            self.reveal.edge_glow.dissipate();
         } else {
             self.reveal.until = None;
+            self.reveal.edge_glow.restore();
         }
         let duration = (!cx.reduce_motion())
             .then(|| self.settings.interface.animation.duration())
@@ -225,6 +243,15 @@ impl Workspace {
                     if ws.reveal.slide.is_some_and(|s| s.key == slide.key) {
                         ws.reveal.slide = None;
                         cx.notify();
+                    }
+                    // A pointer that left while it slid in, and stayed away, hides it now.
+                    let pointer = ws.reveal.pointer;
+                    if slide.showing
+                        && ws.reveal.sidebar
+                        && !ws.pointer_on_sidebar(pointer)
+                        && !ws.sidebar_held()
+                    {
+                        ws.set_floating(false, cx);
                     }
                 });
             })
@@ -289,7 +316,7 @@ impl Workspace {
     }
 
     /// The sidebar floating over the panes, inset from its edge, as a panel. It slides in
-    /// from the edge and back out, fading a little as it goes.
+    /// from the edge fading in, and back out fading away; the blur behind it fades too.
     pub(super) fn render_floating_sidebar(
         &self,
         content: AnyElement,
@@ -368,7 +395,7 @@ impl Workspace {
                 move |el, t| {
                     let shown = if slide.showing { t } else { 1. - t };
                     let inset = margin - px(out * (1. - shown));
-                    let el = el.opacity(0.4 + 0.6 * shown);
+                    let el = el.opacity(shown);
                     match edge {
                         SidebarEdge::Left => el.left(inset),
                         SidebarEdge::Right => el.right(inset),
@@ -388,8 +415,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.reveal.sidebar || self.settings.interface.sidebar_behavior != SidebarBehavior::Hover
-        {
+        if self.settings.interface.sidebar_behavior != SidebarBehavior::Hover {
             return None;
         }
         let instant = cx.reduce_motion() || self.settings.interface.animation.duration().is_none();
@@ -399,6 +425,9 @@ impl Workspace {
             .advance(std::time::Instant::now(), instant)
         {
             window.request_animation_frame();
+        }
+        if self.reveal.edge_glow.gone() {
+            return None;
         }
         let edge = self.settings.interface.sidebar_edge;
         let size = self.reveal.window;

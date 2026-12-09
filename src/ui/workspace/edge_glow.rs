@@ -2,7 +2,8 @@
 //! tapering toward its ends. Near the pointer it swells like a water surface drawn toward
 //! a particle: the swell follows the pointer on springs, so it lags and settles with a
 //! little wobble; it narrows and reaches further in as the pointer comes closer; and moving
-//! along the edge, it stretches out behind the pointer and tightens ahead of it. Under the
+//! along the edge, it stretches out behind the pointer and tightens ahead of it. Once the
+//! sidebar floats in, the glow dissipates slowly under it. Under the
 //! swell, the panes bend toward the edge too, through the renderer's backdrop warp (see
 //! `vendor/gpui-wgpu`).
 use crate::{settings::SidebarEdge, ui::theme::Theme};
@@ -36,6 +37,10 @@ const CENTER_STIFFNESS: f32 = 140.;
 const CENTER_DAMPING: f32 = 0.55;
 const STRENGTH_STIFFNESS: f32 = 90.;
 const STRENGTH_DAMPING: f32 = 0.85;
+/// How long the glow takes to mostly dissipate once the sidebar floats in, and to come
+/// back once it's gone: about a time constant's worth of fading.
+const DISSIPATE: f32 = 0.45;
+const RETURN: f32 = 0.2;
 /// Springs advance in steps no longer than this, however long a frame takes.
 const STEP: f32 = 1. / 240.;
 /// A frame longer than this, such as after the window was idle, counts as this long.
@@ -70,6 +75,9 @@ pub struct EdgeGlow {
     strength: Spring,
     target_center: f32,
     target_strength: f32,
+    /// How far the whole glow has faded away, from 0 to 1, and where it's headed.
+    faded: f32,
+    target_faded: f32,
     last: Option<Instant>,
 }
 
@@ -92,10 +100,28 @@ impl EdgeGlow {
         self.strength.value
     }
 
-    /// The sidebar floated in over the glow: the swell is gone, so when the sidebar hides
-    /// again only the faint glow is left, and a new swell rises from where the pointer is.
-    pub fn clear(&mut self) {
-        *self = Self::default();
+    /// The sidebar floated in over the glow: it all fades slowly away, the swell sinking
+    /// as it goes.
+    pub fn dissipate(&mut self) {
+        self.target_faded = 1.;
+        self.target_strength = 0.;
+    }
+
+    /// The sidebar went away: the faint glow comes back, without a swell, and a new swell
+    /// rises from wherever the pointer next comes near.
+    pub fn restore(&mut self) {
+        self.target_faded = 0.;
+        self.target_strength = 0.;
+    }
+
+    /// Nothing of the glow is showing, or about to.
+    pub fn gone(&self) -> bool {
+        self.faded >= 0.999 && self.target_faded >= 1.
+    }
+
+    /// How much of the glow shows, from 0 to 1.
+    fn presence(&self) -> f32 {
+        1. - self.faded.clamp(0., 1.)
     }
 
     /// Advance to `now`; with `instant`, jump straight to the targets. Returns whether
@@ -111,6 +137,7 @@ impl EdgeGlow {
                 value: self.target_strength,
                 velocity: 0.,
             };
+            self.faded = self.target_faded;
             return false;
         }
         let mut left = last.map_or(0., |last| {
@@ -126,10 +153,21 @@ impl EdgeGlow {
                 STRENGTH_DAMPING,
                 dt,
             );
+            // Fading eases toward its target, slowly away and quicker back.
+            let time = if self.target_faded > self.faded {
+                DISSIPATE
+            } else {
+                RETURN
+            };
+            self.faded += (self.target_faded - self.faded) * (1. - (-dt / time).exp());
             left -= dt;
         }
+        if (self.faded - self.target_faded).abs() < 0.003 {
+            self.faded = self.target_faded;
+        }
         let settled = self.center.settled(self.target_center, 0.3, 2.)
-            && self.strength.settled(self.target_strength, 0.002, 0.01);
+            && self.strength.settled(self.target_strength, 0.002, 0.01)
+            && self.faded == self.target_faded;
         if settled {
             self.last = None;
         }
@@ -159,7 +197,7 @@ impl EdgeGlow {
         let ends = TAPER * length;
         let taper = smoothstep(at / ends) * smoothstep((length - at) / ends);
         let ambient = AMBIENT * taper;
-        let level = ambient + swell * (1. - ambient);
+        let level = (ambient + swell * (1. - ambient)) * self.presence();
         let depth = (0.15 * taper + 0.85 * swell).min(1.);
         (level, depth)
     }
@@ -210,7 +248,7 @@ impl EdgeGlow {
     /// The strip under the swell, which the renderer redraws bent toward the edge. It's
     /// asked for with a marked quad, painted before the glow so the glow lies over it.
     fn render_warp(&self, edge: SidebarEdge) -> Option<AnyElement> {
-        let strength = self.strength.value.clamp(0., 1.);
+        let strength = self.strength.value.clamp(0., 1.) * self.presence();
         if strength < 0.01 {
             return None;
         }
@@ -307,14 +345,26 @@ mod tests {
     }
 
     #[test]
-    fn clearing_leaves_only_the_faint_glow() {
+    fn it_dissipates_slowly_under_the_sidebar_and_comes_back_faint() {
         let mut glow = EdgeGlow::default();
+        let start = Instant::now();
         glow.aim(400., 1.);
-        glow.advance(Instant::now(), true);
-        assert!(glow.profile(400., 800.).0 > 0.9);
-        glow.clear();
-        assert!(!glow.advance(Instant::now(), false));
-        assert!((glow.profile(400., 800.).0 - AMBIENT).abs() < 1e-6);
+        glow.advance(start, true);
+        let full = glow.profile(400., 800.).0;
+        assert!(full > 0.9);
+        glow.dissipate();
+        glow.advance(start, false);
+        let now = run(&mut glow, start, 0.1);
+        let early = glow.profile(400., 800.).0;
+        assert!(early > 0.5 * full, "slowly, not at once: {early}");
+        let now = run(&mut glow, now, 3.);
+        assert!(glow.gone());
+        assert_eq!(glow.profile(400., 800.).0, 0.);
+        glow.restore();
+        run(&mut glow, now, 2.);
+        assert!(!glow.gone());
+        assert!(glow.swell() < 0.01, "no swell left behind");
+        assert!((glow.profile(400., 800.).0 - AMBIENT).abs() < 0.01);
     }
 
     #[test]

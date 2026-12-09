@@ -14,11 +14,18 @@ struct Blur {
     saturation: f32,
     brightness: f32,
     contrast: f32,
+    // How much of the blur shows over the sharp picture, as the panel above it fades.
+    amount: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 }
 
 @group(0) @binding(0) var<uniform> blur: Blur;
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var source_sampler: sampler;
+// The sharp copy, for mixing back in while the blur fades.
+@group(0) @binding(3) var sharp: texture_2d<f32>;
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
@@ -110,5 +117,7 @@ fn fs_composite(in: Varyings) -> @location(0) vec4<f32> {
     rgb = mix(vec3<f32>(luma), rgb, blur.saturation);
     rgb = rgb + (hash(in.position.xy) - 0.5) * blur.noise;
     rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(rgb * color.a, color.a);
+    let blurred = vec4<f32>(rgb * color.a, color.a);
+    let original = textureSampleLevel(sharp, source_sampler, in.uv, 0.0);
+    return mix(original, blurred, clamp(blur.amount, 0.0, 1.0));
 }

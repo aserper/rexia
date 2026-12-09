@@ -278,6 +278,34 @@ fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
     let swell = h.workspace(|ws| ws.sidebar_swell());
     assert!(swell < 0.01, "no swell is left behind: {swell}");
 
+    // Moving while it slides in doesn't make it flicker: onto where it will rest, it
+    // stays; away from it, it stays until it's in, then hides once.
+    pointer(&mut h, 20., 400.);
+    assert!(revealed(&mut h));
+    for x in [60., 120., 180.] {
+        pointer(&mut h, x, 400.);
+        frames(&mut h, 16);
+        assert!(revealed(&mut h), "moving onto it as it slides in, at {x}");
+    }
+    frames(&mut h, 500);
+    pointer(&mut h, 800., 400.);
+    assert!(!revealed(&mut h));
+    frames(&mut h, 500);
+    pointer(&mut h, 20., 400.);
+    assert!(revealed(&mut h));
+    pointer(&mut h, 800., 400.);
+    frames(&mut h, 16);
+    assert!(
+        revealed(&mut h),
+        "it finishes sliding in rather than turning back"
+    );
+    frames(&mut h, 600);
+    // Timers run on the test's clock, which only moves when told to.
+    h.cx.advance_clock(std::time::Duration::from_millis(600));
+    h.pump();
+    assert!(!revealed(&mut h), "then hides, the pointer having left");
+    frames(&mut h, 500);
+
     // Along the bottom, the distance is from the bottom edge.
     settings(&mut h, |s| s.interface.sidebar_edge = SidebarEdge::Bottom);
     pointer(&mut h, 600., 20.);
