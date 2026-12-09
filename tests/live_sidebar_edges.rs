@@ -221,6 +221,17 @@ fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
     h.screenshot("sidebar-glow-settled");
     pointer(&mut h, 20., 400.);
     assert!(revealed(&mut h), "within the reveal distance it floats in");
+    // It slides in from the edge, starting past it, and settles inset from it.
+    frames(&mut h, 32);
+    let sliding = h.wait_ui("the sliding sidebar", |ws| {
+        ws.element_bounds("sidebar-float")
+    });
+    h.screenshot("sidebar-sliding-in");
+    assert!(
+        sliding.left() < px(0.),
+        "it starts past the edge: {sliding:?}"
+    );
+    frames(&mut h, 500);
     let float = h.wait_ui("the floating sidebar", |ws| {
         ws.element_bounds("sidebar-float")
     });
@@ -233,6 +244,12 @@ fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
     assert!(revealed(&mut h), "it stays while the pointer is on it");
     pointer(&mut h, 800., 400.);
     assert!(!revealed(&mut h), "leaving it hides it");
+    frames(&mut h, 32);
+    assert!(
+        h.workspace(|ws| ws.element_bounds("sidebar-float"))
+            .is_some(),
+        "it slides out rather than vanishing"
+    );
     frames(&mut h, 600);
     let swell = h.workspace(|ws| ws.sidebar_swell());
     assert!(swell < 0.01, "no swell is left behind: {swell}");

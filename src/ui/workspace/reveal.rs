@@ -2,12 +2,15 @@
 //! pointer comes near that edge, floating over the panes, with a glow on the edge that swells
 //! toward the pointer as it approaches; or only after Reveal Sidebar. Pane headers can be
 //! revealed the same way.
-use super::{Workspace, edge_glow::EdgeGlow};
+use super::{Workspace, edge_glow::EdgeGlow, motion};
 use crate::{
     settings::{PaneHeaders, SidebarBehavior, SidebarEdge},
     ui::theme::Theme,
 };
-use gpui::{AnyElement, Bounds, Context, Pixels, Point, Size, Window, div, prelude::*, px};
+use gpui::{
+    AnimationExt as _, AnyElement, Bounds, Context, Pixels, Point, Size, Window, div, prelude::*,
+    px,
+};
 use std::time::{Duration, Instant};
 
 /// How long a revealed sidebar or pane header stays without the pointer on it.
@@ -21,11 +24,30 @@ const GLOW_STEP: f32 = 2.;
 /// The space between a floating sidebar and the window's edges.
 const FLOAT_MARGIN: f32 = 8.;
 
+/// The floating sidebar sliding in from its edge or back out to it.
+#[derive(Clone, Copy, Debug)]
+pub struct Slide {
+    pub showing: bool,
+    pub started: Instant,
+    pub duration: Duration,
+    /// Tells one slide from the next, so each animates from its start.
+    pub key: u64,
+}
+
+impl Slide {
+    fn running(&self) -> bool {
+        self.started.elapsed() < self.duration
+    }
+}
+
 /// What the floating sidebar and pane headers are doing right now.
 #[derive(Default)]
 pub struct Reveal {
     /// A sidebar that isn't always shown is floating over the panes.
     pub sidebar: bool,
+    /// The floating sidebar's last slide in or out, while it runs.
+    pub slide: Option<Slide>,
+    slides: u64,
     /// The reveal keeps it until this moment, whatever the pointer does.
     pub until: Option<Instant>,
     /// How strongly the edge's swell should glow, from the pointer's nearness, 0 to 1.
@@ -132,9 +154,7 @@ impl Workspace {
         }
         if self.reveal.sidebar {
             if !self.pointer_on_sidebar(at) && !self.sidebar_held() {
-                self.reveal.sidebar = false;
-                self.reveal.until = None;
-                cx.notify();
+                self.set_floating(false, cx);
             }
             return;
         }
@@ -144,10 +164,7 @@ impl Workspace {
         let reach = interface.reveal_distance.max(1.);
         let distance = self.edge_distance(at);
         if distance <= reach {
-            self.reveal.sidebar = true;
-            self.reveal.glow = 0.;
-            self.reveal.edge_glow.clear();
-            cx.notify();
+            self.set_floating(true, cx);
             return;
         }
         let glow = glow_at(distance, reach);
@@ -167,18 +184,64 @@ impl Workspace {
             return;
         }
         if self.reveal.sidebar {
-            self.reveal.sidebar = false;
-            self.reveal.until = None;
-            cx.notify();
+            self.set_floating(false, cx);
             return;
         }
         self.reveal_sidebar_for(REVEAL_FOR, cx);
     }
 
+    /// Float the sidebar in or out, sliding from or to its edge unless motion is off.
+    fn set_floating(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.reveal.sidebar == shown {
+            return;
+        }
+        self.reveal.sidebar = shown;
+        if shown {
+            // The swell is under the sidebar now; a new one rises once it's gone.
+            self.reveal.glow = 0.;
+            self.reveal.edge_glow.clear();
+        } else {
+            self.reveal.until = None;
+        }
+        let duration = (!cx.reduce_motion())
+            .then(|| self.settings.interface.animation.duration())
+            .flatten();
+        self.reveal.slide = duration.map(|duration| {
+            self.reveal.slides += 1;
+            Slide {
+                showing: shown,
+                started: Instant::now(),
+                duration,
+                key: self.reveal.slides,
+            }
+        });
+        if let Some(slide) = self.reveal.slide {
+            // Once it's in place or out of sight, draw it settled, or not at all.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(slide.duration + Duration::from_millis(20))
+                    .await;
+                let _ = this.update(cx, |ws, cx| {
+                    if ws.reveal.slide.is_some_and(|s| s.key == slide.key) {
+                        ws.reveal.slide = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// The floating sidebar is still sliding out, so it's drawn until it's gone.
+    pub(super) fn sidebar_sliding_out(&self) -> bool {
+        self.reveal
+            .slide
+            .is_some_and(|slide| !slide.showing && slide.running())
+    }
+
     fn reveal_sidebar_for(&mut self, time: Duration, cx: &mut Context<Self>) {
-        self.reveal.sidebar = true;
-        self.reveal.glow = 0.;
-        self.reveal.edge_glow.clear();
+        self.set_floating(true, cx);
         self.reveal.until = Some(Instant::now() + time);
         self.reveal._sidebar_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(time).await;
@@ -187,7 +250,7 @@ impl Workspace {
                 // Still showing while the pointer is on it or something in it is in use.
                 let pointer = ws.reveal.pointer;
                 if !ws.pointer_on_sidebar(pointer) && !ws.sidebar_held() {
-                    ws.reveal.sidebar = false;
+                    ws.set_floating(false, cx);
                 }
                 cx.notify();
             });
@@ -225,7 +288,8 @@ impl Workspace {
         tab_height + 16.
     }
 
-    /// The sidebar floating over the panes, inset from its edge, as a panel.
+    /// The sidebar floating over the panes, inset from its edge, as a panel. It slides in
+    /// from the edge and back out, fading a little as it goes.
     pub(super) fn render_floating_sidebar(
         &self,
         content: AnyElement,
@@ -235,13 +299,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let margin = px(FLOAT_MARGIN);
-        div()
+        let edge = self.settings.interface.sidebar_edge;
+        let panel = div()
             .id("sidebar-float")
             .occlude()
             .absolute()
             .flex()
             .overflow_hidden()
-            .map(|d| match self.settings.interface.sidebar_edge {
+            .map(|d| match edge {
                 SidebarEdge::Left => d
                     .flex_col()
                     .top(margin)
@@ -262,7 +327,7 @@ impl Workspace {
                     .h(px(bar_height)),
             })
             .rounded(theme.radius_large())
-            .bg(theme.sidebar)
+            .bg(self.sidebar_surface(theme))
             .border_1()
             .border_color(if theme.popup_borders {
                 theme.border
@@ -272,7 +337,30 @@ impl Workspace {
             // Always shadowed, whatever popups do: it's what shows the sidebar floats.
             .shadow_lg()
             .child(self.track_bounds("sidebar-float".into(), cx))
-            .child(content)
+            .child(content);
+        let Some(slide) = self.reveal.slide.filter(Slide::running) else {
+            return panel.into_any_element();
+        };
+        // Fully out, it sits just past the window's edge, shadow and all.
+        let size = if edge.horizontal() { bar_height } else { width };
+        let out = size + FLOAT_MARGIN * 2.;
+        let style = self.settings.interface.animation;
+        panel
+            .with_animation(
+                ("sidebar-float-slide", slide.key as usize),
+                gpui::Animation::new(slide.duration).with_easing(motion::easing(style)),
+                move |el, t| {
+                    let shown = if slide.showing { t } else { 1. - t };
+                    let inset = margin - px(out * (1. - shown));
+                    let el = el.opacity(0.4 + 0.6 * shown);
+                    match edge {
+                        SidebarEdge::Left => el.left(inset),
+                        SidebarEdge::Right => el.right(inset),
+                        SidebarEdge::Top => el.top(inset),
+                        SidebarEdge::Bottom => el.bottom(inset),
+                    }
+                },
+            )
             .into_any_element()
     }
 

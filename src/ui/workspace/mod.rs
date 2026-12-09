@@ -2549,6 +2549,7 @@ impl Render for Workspace {
         self.reveal.window = window.viewport_size();
         if !floats {
             self.reveal.sidebar = false;
+            self.reveal.slide = None;
             self.reveal.glow = 0.;
         }
         // An always-shown sidebar slides in and out beside the panes; one that isn't floats
@@ -2556,7 +2557,7 @@ impl Render for Workspace {
         let docked_shown = !floats && self.settings.interface.sidebar;
         let slide = self.sidebar_slide(docked_shown, cx);
         let docked_drawn = docked_shown || slide.is_some_and(|(showing, _)| !showing);
-        let floating_drawn = floats && self.reveal.sidebar;
+        let floating_drawn = floats && (self.reveal.sidebar || self.sidebar_sliding_out());
         let sidebar_drawn = docked_drawn || floating_drawn;
         let activity_only = self.settings.interface.activity_view;
         let sidebar_target = (sidebar_drawn && !activity_only)
