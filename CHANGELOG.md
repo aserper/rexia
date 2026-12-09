@@ -13,6 +13,25 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the terminal. Each can take one theme in dark mode and another in light mode,
   and switches when Noctalia does. The interface follows Noctalia's mode, and
   the terminal follows the interface's.
+- The sidebar can lie along any edge of the window: Settings › Interface ›
+  Sidebar › Position is Left, Right, Top or Bottom. Along the top or bottom,
+  its hosts, sessions and tabs run across one row that scrolls sideways.
+- Sidebar behavior On hover: the window's edge glows as the pointer nears it,
+  and within the reveal distance the sidebar floats over the panes. Hidden
+  shows it only with Reveal Sidebar.
+
+### Changed
+
+- rexia has no toolbar. Tabs are in the sidebar wherever it lies, so they're no
+  longer listed twice. Tabs above the panes become a sidebar along the top, and
+  the toolbar's behavior becomes the sidebar's. New Tab and Split Pane remain
+  in the command palette and on their shortcuts.
+- Reveal Toolbar is now Reveal Sidebar, and Toggle Toolbar Layout is Toggle
+  Sidebar Position. Their actions and shortcuts are unchanged.
+
+### Removed
+
+- Settings › Interface › Toolbar, including Tabs fill available space.
 
 ## [0.2.0] - 2026-12-06
 

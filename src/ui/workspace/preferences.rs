@@ -9,8 +9,7 @@ use crate::{
     rex::{activity::ProgramState, host::HostCommand},
     settings::{
         BlinkSpeed, FadeInactive, HighlightAnimation, HighlightColor, NoticePosition, PaddingFill,
-        PaneHeaders, PaneStyle, Settings, StateActivity, TextStyles, ToolbarBehavior,
-        ToolbarLayout,
+        PaneHeaders, PaneStyle, Settings, SidebarBehavior, SidebarEdge, StateActivity, TextStyles,
     },
     sound::{self, Cue},
     ui::{
@@ -1417,91 +1416,70 @@ impl Workspace {
                 theme,
             ),
             settings_group(
-                Some("Toolbar"),
-                vec![
-                    self.choice_row(
-                "toolbar-layout",
-                "Toolbar layout",
-                "",
-                &[
-                    (ToolbarLayout::Above, "Above"),
-                    (ToolbarLayout::Left, "Left side"),
-                    (ToolbarLayout::Right, "Right side"),
-                ],
-                i.toolbar_layout,
-                |s, v| {
-                    s.interface.toolbar_layout = v;
-                    if v.vertical() {
-                        s.interface.vertical_side = v;
-                        s.interface.sidebar = true;
-                    }
-                },
-                theme,
-                cx,
-            ),
-                    self.choice_row(
-                "toolbar-behavior",
-                "Toolbar behavior",
-                "",
-                &[
-                    (ToolbarBehavior::Always, "Always"),
-                    (ToolbarBehavior::Hover, "On hover"),
-                    (ToolbarBehavior::Hidden, "Hidden"),
-                ],
-                i.toolbar_behavior,
-                |s, v| s.interface.toolbar_behavior = v,
-                theme,
-                cx,
-            ),
-                    self.toggle_row(
-                "tabs-fill",
-                "Tabs fill available space",
-                "",
-                |s| s.interface.tabs_fill,
-                |s, v| s.interface.tabs_fill = v,
-                theme,
-                cx,
-            ),
-                    self.choice_row(
-                "tab-icon-color",
-                "Use color for tab icons",
-                "",
-                &[
-                    (TabIconColor::Always, "Always"),
-                    (TabIconColor::ActivePanes, "Active panes"),
-                    (TabIconColor::ActiveTabs, "Active tabs"),
-                    (TabIconColor::Never, "Never"),
-                ],
-                i.tab_icon_color,
-                |s, v| s.interface.tab_icon_color = v,
-                theme,
-                cx,
-            ),
-                    self.stepper_row(
-                "tab-icons",
-                "Show tab icons",
-                "Up to three in vertical tabs and five in horizontal tabs.",
-                i.tab_icons.to_string(),
-                |s| s.interface.tab_icons = s.interface.tab_icons.saturating_sub(1),
-                |s| s.interface.tab_icons = (s.interface.tab_icons + 1).min(5),
-                theme,
-                cx,
-            ),
-                ],
-                theme,
-            ),
-            settings_group(
                 Some("Sidebar"),
-                vec![
-                    self.toggle_row(
-                "sidebar",
-                "Show sidebar",
-                "",
-                |s| s.interface.sidebar,
-                |s, v| s.interface.sidebar = v,
-                theme,
-                cx,
-            ),
+                {
+                    let mut rows = vec![
+                        self.choice_row(
+                            "sidebar-edge",
+                            "Position",
+                            "",
+                            &[
+                                (SidebarEdge::Left, "Left"),
+                                (SidebarEdge::Right, "Right"),
+                                (SidebarEdge::Top, "Top"),
+                                (SidebarEdge::Bottom, "Bottom"),
+                            ],
+                            i.sidebar_edge,
+                            |s, v| {
+                                if v.horizontal() != s.interface.sidebar_edge.horizontal() {
+                                    s.interface.toggle_edge = s.interface.sidebar_edge;
+                                }
+                                s.interface.sidebar_edge = v;
+                                s.interface.sidebar = true;
+                            },
+                            theme,
+                            cx,
+                        ),
+                        self.choice_row(
+                            "sidebar-behavior",
+                            "Behavior",
+                            "On hover, it floats over the panes when the pointer comes near its edge.",
+                            &[
+                                (SidebarBehavior::Always, "Always"),
+                                (SidebarBehavior::Hover, "On hover"),
+                                (SidebarBehavior::Hidden, "Hidden"),
+                            ],
+                            i.sidebar_behavior,
+                            |s, v| s.interface.sidebar_behavior = v,
+                            theme,
+                            cx,
+                        ),
+                    ];
+                    match i.sidebar_behavior {
+                        SidebarBehavior::Always => rows.push(self.toggle_row(
+                            "sidebar",
+                            "Show sidebar",
+                            "",
+                            |s| s.interface.sidebar,
+                            |s, v| s.interface.sidebar = v,
+                            theme,
+                            cx,
+                        )),
+                        SidebarBehavior::Hover => rows.push(self.slider_row(
+                            "reveal-distance",
+                            "Reveal distance",
+                            "How close to the edge the pointer comes before the sidebar shows.",
+                            format!("{:.0} px", i.reveal_distance),
+                            Slider::new((i.reveal_distance - 8.) / 88., |s, f| {
+                                s.interface.reveal_distance = 8. + (f * 22.).round() * 4.
+                            })
+                            .stops(23),
+                            theme,
+                            cx,
+                        )),
+                        SidebarBehavior::Hidden => {}
+                    }
+                    rows.extend([
                     self.slider_row(
                 "sidebar-opacity",
                 "Sidebar opacity",
@@ -1550,6 +1528,31 @@ impl Workspace {
                 theme,
                 cx,
             ),
+                    self.choice_row(
+                "tab-icon-color",
+                "Use color for tab icons",
+                "",
+                &[
+                    (TabIconColor::Always, "Always"),
+                    (TabIconColor::ActivePanes, "Active panes"),
+                    (TabIconColor::ActiveTabs, "Active tabs"),
+                    (TabIconColor::Never, "Never"),
+                ],
+                i.tab_icon_color,
+                |s, v| s.interface.tab_icon_color = v,
+                theme,
+                cx,
+            ),
+                    self.stepper_row(
+                "tab-icons",
+                "Show tab icons",
+                "Up to three down a side and five along the top or bottom.",
+                i.tab_icons.to_string(),
+                |s| s.interface.tab_icons = s.interface.tab_icons.saturating_sub(1),
+                |s| s.interface.tab_icons = (s.interface.tab_icons + 1).min(5),
+                theme,
+                cx,
+            ),
                     self.toggle_row(
                 "activity-view",
                 "Show activity in the sidebar",
@@ -1562,13 +1565,15 @@ impl Workspace {
                     self.toggle_row(
                 "activity-below-sessions",
                 "Show Activity below Sessions",
-                "Applies in the Sessions view.",
+                "Applies in the Sessions view, down a side.",
                 |s| s.interface.activity_below_sessions,
                 |s, v| s.interface.activity_below_sessions = v,
                 theme,
                 cx,
             ),
-                ],
+                    ]);
+                    rows
+                },
                 theme,
             ),
             settings_group(

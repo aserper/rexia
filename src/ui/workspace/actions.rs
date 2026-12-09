@@ -1034,20 +1034,20 @@ impl Workspace {
             "client.window.new" => self.open_new_window(cx),
             "client.window.close" => self.close_window(window),
             "client.tab.move_to_new_window" => self.move_tab_to_new_window(cx).map_err(refused)?,
-            "client.toolbar.reveal" => self.reveal_toolbar(cx),
+            "client.toolbar.reveal" => self.reveal_sidebar(cx),
             "client.pane_header.reveal" => self.reveal_pane_header(cx),
-            "client.tab_style.toggle" => self.toggle_tab_style(cx),
+            "client.tab_style.toggle" => self.toggle_sidebar_edge(cx),
             "client.sidebar.activity.toggle" => {
                 let interface = &mut self.settings.interface;
                 interface.activity_view = !interface.activity_view;
-                interface.sidebar = true;
                 self.save_settings();
+                self.show_sidebar(cx);
             }
             "client.sidebar.activity.by_session" | "client.sidebar.activity.by_priority" => {
                 let interface = &mut self.settings.interface;
                 interface.activity_view = true;
-                interface.sidebar = true;
                 self.save_settings();
+                self.show_sidebar(cx);
             }
             other => {
                 return Err((

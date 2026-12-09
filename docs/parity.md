@@ -67,7 +67,7 @@ Implemented by area:
   collapse, refresh.
 - **Client (54):** windows (new, close, move a tab to its own, toggle visibility), send
   key to server, change shortcut, restart server, check for and install updates, command
-  palette, find, the sidebar's tab filter, toolbar layout and reveals, tabs (new, close,
+  palette, find, the sidebar's tab filter, its position and reveal, tabs (new, close,
   close others, go to, move, rename, next and previous), modes, prompt jumps, page
   scrolling, font size, sidebar and activity view, hosts (add, remove, switch),
   settings, diagnostics, config path and reload, version and debug copy, notices, full
@@ -100,8 +100,8 @@ still need an account-owned test. The automated checks use an isolated Rex serve
 | Interface › Panes, Active Pane, Splits & Focus | Pane style, pane headers (always, hover, hidden), active pane highlight with its color (accent, terminal text, or one of the 16 terminal colors), opacity and animation (fade in, move from the previous pane, or instant), fade inactive panes, fade panes for inactive windows, focus follows mouse. Autobalance splits (on by default): when a pane opens or closes in the tab on screen, its splits even out; a divider you drag or move with the keyboard keeps its place on screen until Balance Splits, and one dropped near the middle of its split snaps there. |
 | Interface › Appearance | Replaced by Noctalia: palette, corner radius, borders, shadows and the interface font follow its live config. |
 | Themes | The interface and the terminal each follow Noctalia's colors or a theme, picked from a strip of cards with one search across both. Built-in themes are Ghostty's collection; Rex's own built-in themes aren't published. Import adds a Ghostty or iTerm theme file to the custom themes in `~/.config/rexia/themes`, where Ghostty theme files can also be copied by hand; each can be removed. One theme each, rather than Rex's light and dark pair, since Noctalia decides light or dark. No theme editor yet. |
-| Interface › Toolbar, Tab behavior | Toolbar layout (above, or down the sidebar on the left or right side), toolbar behavior (always, on hover, or hidden until Reveal Toolbar; a toolbar that isn't always shown floats over the panes so they don't resize), and tabs filling the bar. With vertical tabs, the selected session's tabs are listed in the sidebar. |
-| Interface › Tab icons, Window | Tab icons: show zero to five pane icons per tab (vertical tabs stop at three), focused pane first; use color always, for active panes, for active tabs, or never. The 158-entry program catalog uses sourced logos on solid tiles; shell variants use their pane's current terminal foreground/background, including OSC color changes. The legacy shell icon theme setting remains readable for compatibility but no longer overrides pane colors. Headers, hover cards, switchers, and activity rows share the tiles. Window: sidebar text size (small, medium or large; Linux has no system sidebar size to follow), and a gesture to toggle the sidebar (a two-finger touchpad swipe sideways, a swipe with Alt held, or off). Showing or hiding the sidebar always keeps the window's width, as tiling compositors expect. |
+| Interface › Sidebar | A deliberate difference from Rex: rexia has no toolbar. Its one sidebar of hosts, sessions and tabs lies along the left, right, top or bottom edge (Position). Along the top or bottom, the same tree runs across one row that scrolls sideways: an open session's tabs follow it inline on a shared ground, and the filter's matches and Activity show in the row too. Behavior: always (beside the panes, which make room), on hover (the edge glows as the pointer nears it, and within the Reveal distance, 24 px by default, the sidebar floats over the panes as a panel), or hidden until Reveal Sidebar. A floating sidebar hides once the pointer leaves it, unless its filter, host menu, a drag or a right-click menu is in use. Toggle Sidebar Position (`client.tab_style.toggle`) moves it between a side and the top or bottom. Older settings carry over: tabs above becomes the top edge, and the toolbar's behavior becomes the sidebar's. New Tab and the split buttons went with the toolbar; their shortcuts and the command palette still have them. |
+| Interface › Tab icons, Window | Tab icons: show zero to five pane icons per tab (down a side, tabs stop at three), focused pane first; use color always, for active panes, for active tabs, or never. The 158-entry program catalog uses sourced logos on solid tiles; shell variants use their pane's current terminal foreground/background, including OSC color changes. The legacy shell icon theme setting remains readable for compatibility but no longer overrides pane colors. Headers, hover cards, switchers, and activity rows share the tiles. Window: sidebar text size (small, medium or large; Linux has no system sidebar size to follow), and a gesture to toggle the sidebar (a two-finger touchpad swipe sideways, a swipe with Alt held, or off). Showing or hiding the sidebar always keeps the window's width, as tiling compositors expect. |
 | Interface › Gestures | Use trackpad gestures: spread two fingers over a pane to zoom it, pinch to restore it, and swipe for the sidebar. Pinches need a compositor with pointer gestures (Wayland `zwp_pointer_gestures_v1`). |
 | Interface › Padding | Padding X and Y, fill with program colors (off; automatic, which fills while a full-screen program runs along edges of one color; always, which extends full-screen edge cells and uniform shell edges without stretching mixed-color prompts), and include pane header. |
 | Terminal › Typography | Font family, size, style, weight and line height. Installed upright faces supply the style choices; weight steps from 100 to 900. Defaults come from Ghostty's config, then fontconfig. |
@@ -208,7 +208,7 @@ Working:
   translucent, including explicit cells of that same color. Other program colors stay
   opaque, preserving prompts, TUIs, and half-block pictures. Padding and header fills
   follow the same rule; ordinary pane headers follow the pane opacity.
-  The toolbar stays opaque. Blur is requested where the compositor exposes a supported
+  A floating sidebar stays opaque. Blur is requested where the compositor exposes a supported
   protocol; transparency does not guarantee blur.
 - The sidebar's surface continues under and between the panes, with no border between
   the sidebar and the panes. Sidebar opacity (Interface › Sidebar, 100% by default) sets
@@ -226,18 +226,18 @@ Working:
   for fonts with more weights. Bold text draws 300 heavier than the chosen weight, up to 900.
 
 - Hold the Go to Tab modifier (Alt by default, where Rex for Mac uses Command) to see
-  each tab's key on it, in the tab bar and the sidebar. The keys come from the keymap, so a
+  each tab's key on it, in the sidebar. The keys come from the keymap, so a
   configuration that rebinds them shows its own keys, or none. They wait 400 ms so Alt
   combinations typed in a terminal don't flash them, and go away at any other key or when
   the modifier is let go.
 
-- Double-click to rename: the selected tab, in the tab bar or the sidebar, and a pane's
+- Double-click to rename: the selected tab, in the sidebar, and a pane's
   title in its header. A double-click on a tab that wasn't selected only selects it, as
   in Rex for Mac.
 
 - What floats over the panes keeps its clicks: Settings, dialogs and lists, ssh's
   questions, the right-click menu, notices, upload progress, hover cards and a floating
-  toolbar block the mouse for what's under them, so a click inside one never focuses the
+  sidebar block the mouse for what's under them, so a click inside one never focuses the
   terminal behind it. A click on the dimmed backdrop still closes Settings.
 
 - Settings › Shortcuts (Rex for Mac's Shortcuts page, from preview.8): every action,
@@ -264,15 +264,15 @@ Working:
   ends, so it's remembered across launches, and a double-click on the edge goes back to
   260.
 
-- Dragging: a tab dragged in the tab bar or the sidebar moves to where the bar between
-  tabs shows. A pane picked up by its header, or with Ctrl held anywhere over it (Rex for
+- Dragging: a tab or session dragged in the sidebar moves to where the others make room,
+  down a side or across the top or bottom. A pane picked up by its header, or with Ctrl held anywhere over it (Rex for
   Mac's ⌘-drag), drops beside another pane on the side that lights up, onto another tab to
   move into it, or between tabs (or after the last) to become a tab of its own. A drag
   starts once the pointer moves a few pixels, carries the tab's or pane's title, and
   Escape cancels it. Ctrl-click still opens a link, on release over the same cell, so a
   Ctrl-drag that starts on one doesn't open it.
 
-- Mute Tab: right-clicking a tab, in the tab bar or the sidebar, opens its menu (Rename
+- Mute Tab: right-clicking a tab in the sidebar opens its menu (Rename
   Tab, Mute Tab, Close Other Tabs, Close Tab). A muted tab shows a crossed-out speaker and
   keeps its status mark, but its programs send no desktop notifications (status reports or
   their own OSC 9 and 777), play no sounds and add nothing to the launcher badge. Mutes are
@@ -280,7 +280,7 @@ Working:
   sessions that aren't on screen: rexia asks the server where those panes sit. Mute or
   Unmute Tab is also in the palette (`client.tab.mute`).
 
-- Hover cards: resting the pointer on a tab, in the tab bar or the sidebar, shows a card
+- Hover cards: resting the pointer on a tab in the sidebar shows a card
   with each of its panes: its program and title, what each program reporting in it says
   (sub-agents on their own lines, with their state, message and progress), a terminal
   progress bar, and its directory. Clicking a pane in the card goes to it, switching tabs.
@@ -289,7 +289,7 @@ Working:
 
 - Tooltips on buttons: resting the pointer on a button for half a second names what it
   does, with the keys bound to it in the keymap in use (so a shortcut changed with Change
-  Shortcut or in init.lua shows), in Noctalia's popup style. The toolbar, tab, sidebar,
+  Shortcut or in init.lua shows), in Noctalia's popup style. The tab, sidebar,
   pane header, Activity, Find and notice buttons all have one.
 
 - The terminal grid sits on whole device pixels, as Ghostty's does: a cell is a whole

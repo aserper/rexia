@@ -48,7 +48,7 @@ fn type_via(h: &mut Harness, host: &HostHandle, session: &str, block: &str, line
 }
 
 fn right_click_tab(h: &mut Harness, window_id: &str) -> Vec<String> {
-    let key = format!("tab:{window_id}");
+    let key = format!("side-tab:{window_id}");
     let at = h
         .wait_ui("the tab drawn", move |ws| ws.element_bounds(&key))
         .center();

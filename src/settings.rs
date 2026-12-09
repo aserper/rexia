@@ -36,19 +36,24 @@ pub fn hostname() -> String {
         .unwrap_or_else(|| "This computer".into())
 }
 
+/// The window edge the sidebar lies along. Along the top or bottom, its hosts, sessions and
+/// tabs run across in one row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ToolbarLayout {
+pub enum SidebarEdge {
     #[default]
-    Above,
     Left,
     Right,
+    /// `above` is the old toolbar layout that put tabs across the top.
+    #[serde(alias = "above")]
+    Top,
+    Bottom,
 }
 
-impl ToolbarLayout {
-    /// Tabs listed down the sidebar instead of across the top.
-    pub fn vertical(self) -> bool {
-        self != Self::Above
+impl SidebarEdge {
+    /// Along the top or bottom edge.
+    pub fn horizontal(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
     }
 }
 
@@ -75,11 +80,11 @@ pub enum HighlightAnimation {
     Instant,
 }
 
-/// When the toolbar shows: always, when the pointer reaches the top of the window, or only
-/// after Reveal Toolbar.
+/// When the sidebar shows: always, beside the panes; when the pointer comes near its edge,
+/// floating over them; or only after Reveal Sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ToolbarBehavior {
+pub enum SidebarBehavior {
     #[default]
     Always,
     Hover,
@@ -458,12 +463,15 @@ pub struct InterfaceSettings {
     pub sidebar_width: f32,
     /// Alpha of the sidebar's surface, which also lies under the panes, from 0 to 1.
     pub sidebar_opacity: f32,
-    pub toolbar_layout: ToolbarLayout,
-    pub toolbar_behavior: ToolbarBehavior,
-    /// The side Toggle Toolbar Layout goes back to from Above.
-    pub vertical_side: ToolbarLayout,
-    /// Horizontal tabs share the tab bar equally.
-    pub tabs_fill: bool,
+    #[serde(alias = "toolbar_layout")]
+    pub sidebar_edge: SidebarEdge,
+    #[serde(alias = "toolbar_behavior")]
+    pub sidebar_behavior: SidebarBehavior,
+    /// How close to its edge, in pixels, the pointer brings a sidebar shown on hover.
+    pub reveal_distance: f32,
+    /// The edge Toggle Sidebar Position goes to: a side from the top or bottom, and back.
+    #[serde(alias = "vertical_side")]
+    pub toggle_edge: SidebarEdge,
     pub animation: AnimationStyle,
     /// Experimental: Go to Anything lists every session, pane and reporting program.
     pub quick_switcher: bool,
@@ -505,10 +513,10 @@ impl Default for InterfaceSettings {
             sidebar: true,
             sidebar_width: 260.,
             sidebar_opacity: 1.,
-            toolbar_layout: ToolbarLayout::Above,
-            toolbar_behavior: ToolbarBehavior::Always,
-            vertical_side: ToolbarLayout::Left,
-            tabs_fill: false,
+            sidebar_edge: SidebarEdge::Left,
+            sidebar_behavior: SidebarBehavior::Always,
+            reveal_distance: 24.,
+            toggle_edge: SidebarEdge::Top,
             animation: AnimationStyle::Natural,
             quick_switcher: false,
             sidebar_text_size: SidebarTextSize::Medium,
@@ -548,6 +556,22 @@ impl InterfaceSettings {
 
     pub fn sidebar_opacity(&self) -> f32 {
         unit_opacity(self.sidebar_opacity)
+    }
+
+    /// Toggle Sidebar Position: from a side to the top or bottom, or back, to the edge last
+    /// used there.
+    pub fn toggle_sidebar_edge(&mut self) {
+        let mut next = self.toggle_edge;
+        if next.horizontal() == self.sidebar_edge.horizontal() {
+            next = if self.sidebar_edge.horizontal() {
+                SidebarEdge::Left
+            } else {
+                SidebarEdge::Top
+            };
+        }
+        self.toggle_edge = self.sidebar_edge;
+        self.sidebar_edge = next;
+        self.sidebar = true;
     }
 
     /// Whether anything lets the desktop show through, so the window needs a clear background.
@@ -899,6 +923,38 @@ mod tests {
             "unset fields keep their defaults"
         );
         assert!(!quiet.notifications.working.notify);
+    }
+
+    #[test]
+    fn the_old_toolbar_layout_becomes_the_sidebar_edge() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let load = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Settings::load(&path).unwrap().interface
+        };
+        // Tabs above the panes move into a sidebar along the top.
+        let above = load(
+            "[interface]\ntoolbar_layout = \"above\"\ntoolbar_behavior = \"hover\"\n\
+             vertical_side = \"right\"\ntabs_fill = true\n",
+        );
+        assert_eq!(above.sidebar_edge, SidebarEdge::Top);
+        assert_eq!(above.sidebar_behavior, SidebarBehavior::Hover);
+        assert_eq!(above.toggle_edge, SidebarEdge::Right);
+        let right = load("[interface]\ntoolbar_layout = \"right\"\n");
+        assert_eq!(right.sidebar_edge, SidebarEdge::Right);
+
+        let mut toggled = above.clone();
+        toggled.toggle_sidebar_edge();
+        assert_eq!(toggled.sidebar_edge, SidebarEdge::Right);
+        toggled.toggle_sidebar_edge();
+        assert_eq!(toggled.sidebar_edge, SidebarEdge::Top);
+        // An old side layout remembered the same side; toggling still crosses over.
+        let mut left = load("[interface]\ntoolbar_layout = \"left\"\nvertical_side = \"left\"\n");
+        left.toggle_sidebar_edge();
+        assert_eq!(left.sidebar_edge, SidebarEdge::Top);
+        left.toggle_sidebar_edge();
+        assert_eq!(left.sidebar_edge, SidebarEdge::Left);
     }
 
     #[test]

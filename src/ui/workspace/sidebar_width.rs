@@ -1,7 +1,7 @@
 //! The sidebar's width: drag its inner edge to resize it, and the width is remembered.
 //! Double-clicking the edge puts it back to the default.
 use super::Workspace;
-use crate::settings::ToolbarLayout;
+use crate::settings::SidebarEdge;
 use gpui::{
     AnyElement, Context, CursorStyle, IntoElement, MouseButton, MouseDownEvent, Pixels, Styled,
     div, prelude::*, px,
@@ -31,12 +31,12 @@ impl Workspace {
     /// a line in the accent color under the pointer and while it's dragged.
     pub(super) fn render_sidebar_edge(
         &self,
-        layout: ToolbarLayout,
+        edge: SidebarEdge,
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.global::<crate::ui::theme::Theme>().clone();
-        let right_side = layout == ToolbarLayout::Right;
+        let right_side = edge == SidebarEdge::Right;
         let at = px(width - HALF);
         let dragging = self.sidebar_resizing.is_some();
         div()
@@ -97,7 +97,7 @@ impl Workspace {
         }
         // On the right, the edge is on the sidebar's left: dragging left widens it.
         let moved = f32::from(x - resizing.start);
-        let moved = if self.settings.interface.toolbar_layout == ToolbarLayout::Right {
+        let moved = if self.settings.interface.sidebar_edge == SidebarEdge::Right {
             -moved
         } else {
             moved

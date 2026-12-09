@@ -1,0 +1,232 @@
+//! The sidebar along each edge of the window and its behaviors, against a real Rex server
+//! named by REXIA_TEST_SERVER. Where the panes are drawn shows where the sidebar went.
+mod common;
+
+use common::{Harness, Sessions, focused_text};
+use gpui::{AnyWindowHandle, Modifiers, MouseMoveEvent, PlatformInput, point, px};
+use rexia::settings::{PaneHeaders, Settings, SidebarBehavior, SidebarEdge};
+use serde_json::Value;
+
+const WIDTH: f32 = 1280.;
+const HEIGHT: f32 = 800.;
+
+fn settings(h: &mut Harness, change: impl FnOnce(&mut Settings) + 'static) {
+    let window = h.window;
+    h.cx.update(|cx| {
+        window
+            .update(cx, |ws, _, cx| ws.update_settings(change, cx))
+            .unwrap()
+    });
+    h.pump();
+}
+
+/// The panes' area once it has settled after a change: (left, top, right, bottom).
+fn panes(
+    h: &mut Harness,
+    what: &str,
+    check: impl Fn(f32, f32, f32, f32) -> bool,
+) -> (f32, f32, f32, f32) {
+    h.wait_ui(what, |ws| {
+        let area = ws.pane_area();
+        let (x, y) = (f32::from(area.origin.x), f32::from(area.origin.y));
+        let right = x + f32::from(area.size.width);
+        let bottom = y + f32::from(area.size.height);
+        check(x, y, right, bottom).then_some((x, y, right, bottom))
+    })
+}
+
+fn pointer(h: &mut Harness, x: f32, y: f32) {
+    let handle: AnyWindowHandle = h.window.into();
+    h.cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(x), px(y)),
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+    h.pump();
+}
+
+/// Let the glow's springs run for about `ms` milliseconds of frames.
+fn frames(h: &mut Harness, ms: u64) {
+    for _ in 0..ms / 16 {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        h.pump();
+    }
+}
+
+fn revealed(h: &mut Harness) -> bool {
+    h.workspace(|ws| ws.sidebar_revealed())
+}
+
+/// The selected session's tabs, as the sidebar draws them.
+fn tab_bounds(h: &mut Harness, what: &str) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    h.wait_ui(what, |ws| {
+        let model = ws.model();
+        let view = model.view()?;
+        let bounds: Option<Vec<_>> = view
+            .windows
+            .iter()
+            .map(|w| ws.element_bounds(&format!("side-tab:{}", w.id())))
+            .collect();
+        bounds.filter(|b| b.len() > 1)
+    })
+}
+
+#[test]
+fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
+    let Some(address) = common::server() else {
+        return;
+    };
+    let control = common::connect(&address);
+    let sessions = Sessions::create(&control, "rexia-sidebar-edges");
+    let session = sessions.ids[0].clone();
+    let mut h = Harness::open(&address, &session, WIDTH, HEIGHT);
+    h.wait("a prompt", |m| {
+        (!focused_text(m).trim().is_empty()).then_some(())
+    });
+    h.run("client.tab.new", Value::Null);
+    h.wait("two tabs", |m| (m.view()?.windows.len() == 2).then_some(()));
+
+    // Left: the sidebar beside the panes, which reach the window's top; no toolbar.
+    let left = panes(&mut h, "panes beside a left sidebar", |x, y, _, _| {
+        y < 10. && x >= 260.
+    });
+    println!("left: panes at {left:?}");
+    assert!(h.workspace(|ws| ws.element_bounds("toolbar-session-label").is_none()));
+    let tabs = tab_bounds(&mut h, "tabs down the sidebar");
+    assert!(tabs[1].top() > tabs[0].top(), "tabs run down a side");
+    h.screenshot("sidebar-left");
+
+    settings(&mut h, |s| s.interface.sidebar_edge = SidebarEdge::Right);
+    let right = panes(&mut h, "panes beside a right sidebar", |x, y, r, _| {
+        y < 10. && x < 10. && r <= WIDTH - 260.
+    });
+    println!("right: panes at {right:?}");
+
+    // Top: one row across, the panes below it, and the tabs side by side.
+    settings(&mut h, |s| s.interface.sidebar_edge = SidebarEdge::Top);
+    let top = panes(&mut h, "panes under a top sidebar", |x, y, r, _| {
+        x < 10. && r > WIDTH - 10. && (30. ..80.).contains(&y)
+    });
+    println!("top: panes at {top:?}");
+    let tabs = tab_bounds(&mut h, "tabs across the top");
+    assert!(tabs[1].left() > tabs[0].right() - px(1.), "tabs run across");
+    assert_eq!(tabs[1].top(), tabs[0].top());
+    assert!(
+        tabs[0].bottom() < px(top.1 + 1.),
+        "the tabs are above the panes"
+    );
+    h.screenshot("sidebar-top");
+
+    settings(&mut h, |s| s.interface.sidebar_edge = SidebarEdge::Bottom);
+    let bottom = panes(&mut h, "panes over a bottom sidebar", |_, y, _, b| {
+        y < 10. && (HEIGHT - 80.0..HEIGHT - 30.).contains(&b)
+    });
+    println!("bottom: panes at {bottom:?}");
+    let tabs = tab_bounds(&mut h, "tabs along the bottom");
+    assert!(
+        tabs[0].top() > px(bottom.3 - 1.),
+        "the tabs are below the panes"
+    );
+    h.screenshot("sidebar-bottom");
+
+    // Toggle Sidebar Position crosses to a side and back to the edge it came from.
+    h.run("client.tab_style.toggle", Value::Null);
+    let side = h.workspace(|ws| ws.settings.interface.sidebar_edge);
+    assert!(!side.horizontal(), "toggled to a side: {side:?}");
+    h.run("client.tab_style.toggle", Value::Null);
+    assert_eq!(
+        h.workspace(|ws| ws.settings.interface.sidebar_edge),
+        SidebarEdge::Bottom
+    );
+
+    // On hover, along the left: the panes take the whole window, the edge glows as the
+    // pointer nears it, and the sidebar floats in once it's within the reveal distance.
+    settings(&mut h, |s| {
+        s.interface.sidebar_edge = SidebarEdge::Left;
+        s.interface.sidebar_behavior = SidebarBehavior::Hover;
+        s.interface.reveal_distance = 24.;
+    });
+    panes(&mut h, "panes across the window", |x, y, _, _| {
+        x < 10. && y < 10.
+    });
+    pointer(&mut h, 600., 400.);
+    assert!(!revealed(&mut h));
+    assert_eq!(h.workspace(|ws| ws.sidebar_glow()), 0., "no glow far away");
+    pointer(&mut h, 60., 400.);
+    let glow = h.workspace(|ws| ws.sidebar_glow());
+    assert!(glow > 0. && glow < 1., "a glow nearer the edge: {glow}");
+    assert!(!revealed(&mut h));
+    frames(&mut h, 600);
+    h.screenshot("sidebar-glow");
+    // Sliding along the edge, the swell trails the pointer, stretched out behind it.
+    for y in [440., 480., 520., 560.] {
+        pointer(&mut h, 60., y);
+        frames(&mut h, 16);
+    }
+    h.screenshot("sidebar-glow-moving");
+    frames(&mut h, 800);
+    h.screenshot("sidebar-glow-settled");
+    pointer(&mut h, 20., 400.);
+    assert!(revealed(&mut h), "within the reveal distance it floats in");
+    let float = h.wait_ui("the floating sidebar", |ws| {
+        ws.element_bounds("sidebar-float")
+    });
+    assert!(float.left() > px(0.), "it floats inset from the edge");
+    panes(&mut h, "panes still across the window", |x, _, _, _| {
+        x < 10.
+    });
+    h.screenshot("sidebar-hover");
+    pointer(&mut h, 150., 400.);
+    assert!(revealed(&mut h), "it stays while the pointer is on it");
+    pointer(&mut h, 800., 400.);
+    assert!(!revealed(&mut h), "leaving it hides it");
+    frames(&mut h, 600);
+    let swell = h.workspace(|ws| ws.sidebar_swell());
+    assert!(swell < 0.01, "no swell is left behind: {swell}");
+
+    // Along the bottom, the distance is from the bottom edge.
+    settings(&mut h, |s| s.interface.sidebar_edge = SidebarEdge::Bottom);
+    pointer(&mut h, 600., 20.);
+    assert!(!revealed(&mut h), "the top edge isn't the sidebar's");
+    pointer(&mut h, 600., HEIGHT - 10.);
+    assert!(revealed(&mut h), "the bottom edge reveals it");
+    h.screenshot("sidebar-hover-bottom");
+    pointer(&mut h, 600., 300.);
+    assert!(!revealed(&mut h));
+
+    // Hidden: only Reveal Sidebar shows it, and it holds for a moment wherever the pointer is.
+    settings(&mut h, |s| {
+        s.interface.sidebar_behavior = SidebarBehavior::Hidden
+    });
+    pointer(&mut h, 600., HEIGHT - 2.);
+    assert!(
+        !revealed(&mut h),
+        "the edge doesn't reveal a hidden sidebar"
+    );
+    h.run("client.toolbar.reveal", Value::Null);
+    assert!(revealed(&mut h));
+    pointer(&mut h, 600., 300.);
+    assert!(revealed(&mut h), "a revealed sidebar holds for a moment");
+    h.press("ctrl-alt-shift-t");
+    assert!(!revealed(&mut h), "revealing again hides it");
+
+    // Pane headers: a hidden header shows for the focused pane on Reveal Pane Header.
+    settings(&mut h, |s| {
+        s.interface.sidebar_behavior = SidebarBehavior::Always;
+        s.interface.pane_headers = PaneHeaders::Hidden;
+    });
+    let block = h.wait("the focused pane", |m| {
+        m.view()?.active_window()?.focused_block_id.clone()
+    });
+    assert!(!h.workspace(|ws| ws.header_shown(&block)));
+    h.press("ctrl-alt-shift-h");
+    assert!(h.workspace(|ws| ws.header_shown(&block)));
+    println!("pane header: hidden, then revealed for {block}");
+    drop(sessions);
+}

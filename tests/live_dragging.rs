@@ -1,5 +1,5 @@
-//! Dragging tabs and panes, against a real Rex server named by REXIA_TEST_SERVER: a tab
-//! dropped before another moves there; Escape cancels a drag; a pane dragged by its header
+//! Dragging tabs and panes, against a real Rex server named by REXIA_TEST_SERVER, with the
+//! sidebar along the top so its tabs run across: a tab dropped before another moves there; Escape cancels a drag; a pane dragged by its header
 //! onto another tab moves into it; a pane Ctrl-dragged from inside onto the bottom of another
 //! goes below it; and a pane dropped after the last tab becomes a tab of its own.
 mod common;
@@ -11,6 +11,7 @@ use gpui::{
 };
 use rexia::{
     rex::host::HostModel,
+    settings::SidebarEdge,
     ui::workspace::dragging::{Grab, Landing, Side},
 };
 use serde_json::{Value, json};
@@ -84,6 +85,14 @@ fn tabs_and_panes_drag_into_place() {
     let sessions = Sessions::create(&control, "rexia-drag");
     let session = sessions.ids[0].clone();
     let mut h = Harness::open(&address, &session, 1280., 800.);
+    let window = h.window;
+    h.cx.update(|cx| {
+        window
+            .update(cx, |ws, _, cx| {
+                ws.update_settings(|s| s.interface.sidebar_edge = SidebarEdge::Top, cx)
+            })
+            .unwrap()
+    });
     h.wait("a prompt", |m| {
         (!focused_text(m).trim().is_empty()).then_some(())
     });
@@ -114,11 +123,14 @@ fn tabs_and_panes_drag_into_place() {
     });
 
     // The third tab, dropped on the first one's left half, moves before it.
-    let from = bounds(&mut h, format!("tab:{t3}")).center();
-    let first = bounds(&mut h, format!("tab:{t1}"));
+    let from = bounds(&mut h, format!("side-tab:{t3}")).center();
+    let first = bounds(&mut h, format!("side-tab:{t1}"));
     let to = point(first.left() + px(8.), first.center().y);
     drag_to(&mut h, from, to, Modifiers::default());
-    assert_eq!(h.workspace(|ws| ws.dragging()), Some(Grab::Tab(t3.clone())));
+    assert_eq!(
+        h.workspace(|ws| ws.dragging()),
+        Some(Grab::SidebarTab(0, session.clone(), t3.clone()))
+    );
     assert_eq!(landing(&mut h), Some(Landing::TabBefore(Some(t1.clone()))));
     h.screenshot("drag-tab");
     release(&mut h, to);
@@ -128,10 +140,13 @@ fn tabs_and_panes_drag_into_place() {
     });
     println!("tabs after dragging the third first: {moved:?}");
     assert_eq!(moved, [t3.clone(), t1.clone(), t2.clone()]);
+    // A sidebar drag waits for the last drop to settle into place.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    h.pump();
 
     // Escape drops a drag without moving anything.
-    let from = bounds(&mut h, format!("tab:{t2}")).center();
-    let to = bounds(&mut h, format!("tab:{t3}")).origin + point(px(4.), px(10.));
+    let from = bounds(&mut h, format!("side-tab:{t2}")).center();
+    let to = bounds(&mut h, format!("side-tab:{t3}")).origin + point(px(4.), px(10.));
     drag_to(&mut h, from, to, Modifiers::default());
     assert!(landing(&mut h).is_some());
     h.press("escape");
@@ -143,7 +158,7 @@ fn tabs_and_panes_drag_into_place() {
 
     // The second pane, dragged by its header onto the last tab, moves into it.
     let header = bounds(&mut h, format!("header:{second_pane}"));
-    let target = bounds(&mut h, format!("tab:{t2}")).center();
+    let target = bounds(&mut h, format!("side-tab:{t2}")).center();
     drag_to(&mut h, header.center(), target, Modifiers::default());
     assert_eq!(landing(&mut h), Some(Landing::IntoTab(t2.clone())));
     h.screenshot("drag-pane-to-tab");
@@ -193,7 +208,7 @@ fn tabs_and_panes_drag_into_place() {
 
     // Dropped after the last tab, it becomes a tab of its own at the end.
     let header = bounds(&mut h, format!("header:{second_pane}"));
-    let last = bounds(&mut h, format!("tab:{t2}"));
+    let last = bounds(&mut h, format!("side-tab:{t2}"));
     let to = point(last.right() + px(30.), last.center().y);
     drag_to(&mut h, header.center(), to, Modifiers::default());
     assert_eq!(landing(&mut h), Some(Landing::NewTab(None)));

@@ -1,7 +1,8 @@
-//! Dragging tabs and panes, as Rex for Mac does: a tab dropped between others moves there;
-//! a pane, picked up by its header or with Ctrl held anywhere over it, drops beside another
-//! pane, onto another tab to move there, or between tabs to become a tab of its own. A drag
-//! starts once the pointer moves a few pixels, shows where it will land, and Escape cancels.
+//! Dragging tabs, sessions and panes, as Rex for Mac does: a sidebar's tab or session dropped
+//! between others moves there, down a side or across the top or bottom; a pane, picked up by
+//! its header or with Ctrl held anywhere over it, drops beside another pane, onto a tab to
+//! move there, or between tabs to become a tab of its own. A drag starts once the pointer
+//! moves a few pixels, shows where it will land, and Escape cancels.
 use super::Workspace;
 use crate::{
     rex::{host::shell_layout_for, view},
@@ -18,11 +19,16 @@ use std::{
 
 /// How far the pointer moves before a press becomes a drag.
 const THRESHOLD: f32 = 4.;
-pub(super) const SESSION_ROW_GAP: Pixels = px(2.);
+/// The space between sidebar rows when there's only one to measure from.
+const ROW_GAP: Pixels = px(2.);
 
 /// A temporary order based on the unshifted group bounds at the start of the drag.
 pub(super) struct SessionPreview {
     list: SidebarList,
+    /// The rows run across, along the top or bottom, rather than down.
+    horizontal: bool,
+    /// The space between rows, as drawn when the drag started.
+    gap: Pixels,
     grabbed: String,
     grab_offset: Option<Pixels>,
     spots: Vec<(String, Bounds<Pixels>)>,
@@ -61,24 +67,28 @@ impl SessionPreviewRows<'_> {
 }
 
 impl SessionPreview {
+    /// Where each row starts along the list, with the rows in `order`.
     fn positions(&self, order: &[String]) -> HashMap<String, Pixels> {
-        let mut y = Pixels::ZERO;
+        let mut at = Pixels::ZERO;
         order
             .iter()
             .map(|id| {
-                let height = self
-                    .spots
-                    .iter()
-                    .find(|(key, _)| key == id)
-                    .unwrap()
-                    .1
-                    .size
-                    .height;
-                let position = y;
-                y += height + SESSION_ROW_GAP;
+                let size = self.spots.iter().find(|(key, _)| key == id).unwrap().1.size;
+                let length = if self.horizontal {
+                    size.width
+                } else {
+                    size.height
+                };
+                let position = at;
+                at += length + self.gap;
                 (id.clone(), position)
             })
             .collect()
+    }
+
+    /// The pointer's position along the list.
+    fn along(&self, at: Point<Pixels>) -> Pixels {
+        if self.horizontal { at.x } else { at.y }
     }
 
     fn remaining(&self, style: crate::settings::AnimationStyle) -> f32 {
@@ -127,8 +137,6 @@ impl SessionPreview {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Grab {
-    /// A tab, by its window ID.
-    Tab(String),
     /// A pane, by its block ID.
     Pane(String),
     /// A session in the sidebar: its host and ID.
@@ -184,20 +192,28 @@ pub enum Landing {
 struct TabSpot {
     id: String,
     bounds: Bounds<Pixels>,
-    /// Tabs listed down the sidebar rather than across the top.
+    /// Tabs listed down the sidebar rather than across the top or bottom.
     vertical: bool,
 }
 
 impl Workspace {
+    /// How far a sidebar drag has strayed across its list, off the line its rows lie on.
+    fn sidebar_drift(&self, moving: &Moving) -> Pixels {
+        let delta = moving.at - moving.start;
+        if self.sidebar_horizontal() {
+            delta.y.abs()
+        } else {
+            delta.x.abs()
+        }
+    }
+
     pub(super) fn sidebar_drag_has_ghost(&self) -> bool {
         self.moving.as_ref().is_some_and(|moving| {
-            moving.active
-                && moving.grab.sidebar().is_some()
-                && (moving.at.x - moving.start.x).abs() >= px(1.)
+            moving.active && moving.grab.sidebar().is_some() && self.sidebar_drift(moving) >= px(1.)
         })
     }
 
-    /// A press on a tab or pane that may become a drag.
+    /// A press on a pane that may become a drag.
     pub(super) fn press_for_drag(&mut self, grab: Grab, at: Point<Pixels>) {
         let Some(session) = self.model().selected else {
             return;
@@ -267,7 +283,7 @@ impl Workspace {
             .collect()
     }
 
-    /// Where a dragged session would go: before the first row whose middle is below the
+    /// Where a dragged session would go: before the first row whose middle is past the
     /// pointer, among its own host's rows.
     fn sidebar_landing(&self, list: &SidebarList, id: &str, at: Point<Pixels>) -> Option<Landing> {
         let preview = self
@@ -278,13 +294,19 @@ impl Workspace {
         let first = spots.first()?.1;
         let last = spots.last()?.1;
         let slack = px(16.);
-        let over = at.y >= first.top() - slack && at.y <= last.bottom() + slack;
-        if !over {
+        let (start, end) = if preview.horizontal {
+            (first.left(), last.right())
+        } else {
+            (first.top(), last.bottom())
+        };
+        let along = preview.along(at);
+        if along < start - slack || along > end + slack {
             return None;
         }
+        let middle = |b: &Bounds<Pixels>| preview.along(b.center());
         let before = spots
             .iter()
-            .find(|(other, b)| other != id && at.y < b.center().y)
+            .find(|(other, b)| other != id && along < middle(b))
             .map(|(id, _)| id.clone());
         Some(match list {
             SidebarList::Sessions(_) => Landing::SessionBefore(before),
@@ -295,8 +317,16 @@ impl Workspace {
     fn update_session_preview(&mut self, list: SidebarList, id: &str, at: Point<Pixels>) {
         if self.session_preview.is_none() {
             let spots = self.sidebar_spots(&list);
+            let horizontal = self.sidebar_horizontal();
+            let gap = match spots.as_slice() {
+                [(_, first), (_, second), ..] if horizontal => second.left() - first.right(),
+                [(_, first), (_, second), ..] => second.top() - first.bottom(),
+                _ => ROW_GAP,
+            };
             self.session_preview = Some(SessionPreview {
                 list: list.clone(),
+                horizontal,
+                gap: gap.max(Pixels::ZERO),
                 grabbed: id.to_owned(),
                 grab_offset: None,
                 order: spots.iter().map(|(id, _)| id.clone()).collect(),
@@ -308,8 +338,11 @@ impl Workspace {
         }
         let landing = self.sidebar_landing(&list, id, at);
         let valid = landing.is_some();
-        let start = self.moving.as_ref().map_or(at.y, |moving| moving.start.y);
         let preview = self.session_preview.as_mut().unwrap();
+        let start = self
+            .moving
+            .as_ref()
+            .map_or(preview.along(at), |moving| preview.along(moving.start));
         let mut order: Vec<_> = preview.spots.iter().map(|(key, _)| key.clone()).collect();
         if let Some(Landing::SessionBefore(before) | Landing::TabBefore(before)) = landing
             && let Some(from) = order.iter().position(|key| key == id)
@@ -321,10 +354,9 @@ impl Workspace {
         preview.retarget(order, self.settings.interface.animation);
         preview.grab_offset = if valid {
             let base: Vec<_> = preview.spots.iter().map(|(id, _)| id.clone()).collect();
-            preview
-                .positions(&base)
-                .get(id)
-                .map(|origin| *origin + (at.y - start) - preview.positions(&preview.order)[id])
+            preview.positions(&base).get(id).map(|origin| {
+                *origin + (preview.along(at) - start) - preview.positions(&preview.order)[id]
+            })
         } else {
             None
         };
@@ -435,30 +467,30 @@ impl Workspace {
         self.landing(&moving.grab, moving.at)
     }
 
-    /// The tabs of the shown session where they're drawn: the tab bar's, else the sidebar's.
+    /// The tabs of the shown session where the sidebar draws them, when it shows them all.
     fn tab_spots(&self) -> Vec<TabSpot> {
         let model = self.model();
         let Some(view) = model.view() else {
             return Vec::new();
         };
-        for (prefix, vertical) in [("tab:", false), ("side-tab:", true)] {
-            let spots: Vec<TabSpot> = view
-                .windows
-                .iter()
-                .filter_map(|w| {
-                    let bounds = self.element_bounds(&format!("{prefix}{}", w.id()))?;
-                    Some(TabSpot {
-                        id: w.id().to_owned(),
-                        bounds,
-                        vertical,
-                    })
+        let vertical = !self.sidebar_horizontal();
+        let spots: Vec<TabSpot> = view
+            .windows
+            .iter()
+            .filter_map(|w| {
+                let bounds = self.element_bounds(&format!("side-tab:{}", w.id()))?;
+                Some(TabSpot {
+                    id: w.id().to_owned(),
+                    bounds,
+                    vertical,
                 })
-                .collect();
-            if spots.len() == view.windows.len() && !spots.is_empty() {
-                return spots;
-            }
+            })
+            .collect();
+        if spots.len() == view.windows.len() {
+            spots
+        } else {
+            Vec::new()
         }
-        Vec::new()
     }
 
     fn landing(&self, grab: &Grab, at: Point<Pixels>) -> Option<Landing> {
@@ -493,22 +525,6 @@ impl Workspace {
         match grab {
             // Handled above, among the session rows.
             Grab::Session(..) | Grab::SidebarTab(..) => None,
-            Grab::Tab(tab) => {
-                if !over_strip {
-                    return None;
-                }
-                let before = spots
-                    .iter()
-                    .find(|s| along(&s.bounds, s.vertical) < 0.5)
-                    .map(|s| s.id.clone());
-                // Dropping it where it already is changes nothing.
-                let at_index = spots.iter().position(|s| s.id == *tab)?;
-                let next = spots.get(at_index + 1).map(|s| s.id.clone());
-                if before.as_deref() == Some(tab.as_str()) || before == next {
-                    return None;
-                }
-                Some(Landing::TabBefore(before))
-            }
             Grab::Pane(block) => {
                 if over_strip {
                     let model = self.model();
@@ -664,13 +680,6 @@ impl Workspace {
                     }
                 }
             }
-            (Grab::Tab(tab), Landing::TabBefore(before)) => {
-                let mut payload = json!({"session_id": session, "window_id": tab});
-                if let Some(before) = before {
-                    payload["before_window_id"] = json!(before);
-                }
-                self.call("session.move_window", payload);
-            }
             (Grab::Pane(block), Landing::IntoTab(tab)) => {
                 let model = self.model();
                 let anchor = model.view().and_then(|v| v.window(&tab)).and_then(|w| {
@@ -770,7 +779,7 @@ impl Workspace {
         let moving = self.moving.as_ref().filter(|m| m.active)?;
         if let Some((list, id)) = moving.grab.sidebar() {
             if self.sidebar_landing(&list, id, moving.at).is_some()
-                && (moving.at.x - moving.start.x).abs() < px(1.)
+                && self.sidebar_drift(moving) < px(1.)
             {
                 return None;
             }
@@ -780,10 +789,6 @@ impl Workspace {
         let view = model.view()?;
         let title = match &moving.grab {
             Grab::Session(..) | Grab::SidebarTab(..) => String::new(),
-            Grab::Tab(id) => view
-                .window(id)
-                .map(|w| titles::tab_title(w, &model))
-                .unwrap_or_default(),
             Grab::Pane(block) => view
                 .window_of(block)
                 .and_then(|w| w.block(block))

@@ -20,11 +20,10 @@ pub fn group(path: &str) -> &'static str {
     if path.starts_with("interface.") {
         if field.starts_with("highlight") || field.starts_with("fade") {
             "active-pane"
-        } else if field.starts_with("toolbar") || field == "tabs_fill" {
-            "toolbar"
         } else if field.starts_with("sidebar")
             || field.starts_with("activity_")
-            || field == "trackpad_gestures"
+            || field.starts_with("tab_icon")
+            || matches!(field, "trackpad_gestures" | "reveal_distance")
         {
             "sidebar"
         } else if matches!(field, "focus_follows_mouse" | "autobalance_splits") {
@@ -75,15 +74,16 @@ pub fn group(path: &str) -> &'static str {
 }
 
 const NAMES: &[(&str, &str, &str)] = &[
+    ("interface.sidebar_edge", "sidebar-edge", "Sidebar position"),
     (
-        "interface.toolbar_layout",
-        "toolbar-layout",
-        "Toolbar layout",
+        "interface.sidebar_behavior",
+        "sidebar-behavior",
+        "Sidebar behavior",
     ),
     (
-        "interface.toolbar_behavior",
-        "toolbar-behavior",
-        "Toolbar behavior",
+        "interface.reveal_distance",
+        "reveal-distance",
+        "Sidebar reveal distance",
     ),
     ("interface.animation", "animation-style", "Animation style"),
     (
@@ -96,11 +96,6 @@ const NAMES: &[(&str, &str, &str)] = &[
         "interface.sidebar_opacity",
         "sidebar-opacity",
         "Sidebar opacity",
-    ),
-    (
-        "interface.tabs_fill",
-        "tabs-fill",
-        "Tabs fill available space",
     ),
     (
         "interface.tab_icon_color",
@@ -395,10 +390,7 @@ pub fn entries() -> Vec<Entry> {
                 walk(value, &format!("{path}.{key}"), section, entries);
             }
         } else if !value.is_array()
-            && !matches!(
-                path,
-                "interface.vertical_side" | "interface.shell_icon_theme"
-            )
+            && !matches!(path, "interface.toggle_edge" | "interface.shell_icon_theme")
         {
             let named = NAMES.iter().find(|(key, _, _)| *key == path);
             let id = named
@@ -517,8 +509,8 @@ pub fn search(query: &str) -> Vec<Entry> {
 /// Enumerated values use the same serialized spelling as Settings.
 pub fn choices(path: &str) -> Vec<Value> {
     let strings: &[&str] = match path {
-        "interface.toolbar_layout" => &["above", "left", "right"],
-        "interface.toolbar_behavior" | "interface.pane_headers" => &["always", "hover", "hidden"],
+        "interface.sidebar_edge" => &["left", "right", "top", "bottom"],
+        "interface.sidebar_behavior" | "interface.pane_headers" => &["always", "hover", "hidden"],
         "interface.animation" => &["snappy", "natural", "off"],
         "interface.sidebar_text_size" => &["small", "medium", "large"],
         "interface.sidebar_gesture" => &["swipe", "alt_swipe", "off"],
@@ -565,6 +557,7 @@ pub fn choices(path: &str) -> Vec<Value> {
 pub fn number_range(path: &str) -> Option<(f64, f64, f64)> {
     Some(match path {
         "interface.sidebar_width" => (180., 480., 10.),
+        "interface.reveal_distance" => (8., 96., 4.),
         "interface.tab_icons" => (0., 5., 1.),
         "interface.highlight_opacity" => (0.2, 1., 0.1),
         "interface.active_pane_opacity"
@@ -606,14 +599,19 @@ pub fn set(settings: &Settings, path: &str, value: Value) -> Result<Settings, St
             return Err(format!("There's no theme called {name}"));
         }
     }
+    let before_edge = settings.interface.sidebar_edge;
     let mut data = serde_json::to_value(settings).map_err(|e| e.to_string())?;
     let target = data
         .pointer_mut(&format!("/{}", path.replace('.', "/")))
         .ok_or("Unknown setting")?;
     *target = value;
     let mut settings: Settings = serde_json::from_value(data).map_err(|e| e.to_string())?;
-    if path == "interface.toolbar_layout" && settings.interface.toolbar_layout.vertical() {
-        settings.interface.vertical_side = settings.interface.toolbar_layout;
+    if path == "interface.sidebar_edge" {
+        // As the Position row does: a toggle goes back across, and the sidebar shows.
+        let before = before_edge;
+        if before.horizontal() != settings.interface.sidebar_edge.horizontal() {
+            settings.interface.toggle_edge = before;
+        }
         settings.interface.sidebar = true;
     }
     Ok(settings)
@@ -622,6 +620,7 @@ pub fn set(settings: &Settings, path: &str, value: Value) -> Result<Settings, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::SidebarEdge;
 
     #[test]
     fn opacity_validates_persists_and_resets() {
@@ -686,6 +685,16 @@ mod tests {
         assert_eq!(themed.themes.terminal.as_deref(), Some("Dracula"));
         assert!(set(&defaults, "interface-theme", json!("No Such Theme")).is_err());
         assert_eq!(search("terminal theme")[0].path, "themes.terminal");
+        let top = set(&defaults, "sidebar-edge", json!("top")).unwrap();
+        assert_eq!(top.interface.sidebar_edge, SidebarEdge::Top);
+        assert_eq!(
+            top.interface.toggle_edge,
+            SidebarEdge::Left,
+            "a toggle goes back"
+        );
+        assert!(set(&defaults, "sidebar-edge", json!("above")).is_err());
+        assert!(set(&defaults, "reveal-distance", json!(200)).is_err());
+        assert_eq!(search("sidebar position")[0].path, "interface.sidebar_edge");
         let split = set(&defaults, "terminal-by-mode", json!(true)).unwrap();
         let light = set(&split, "light-terminal-theme", json!("Catppuccin Latte")).unwrap();
         assert_eq!(light.themes.terminal_for(false), Some("Catppuccin Latte"));

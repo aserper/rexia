@@ -963,9 +963,9 @@ pub const ACTIONS: &[ActionDef] = &[
     ),
     action!(
         "client.toolbar.reveal",
-        "Reveal Toolbar",
+        "Reveal Sidebar",
         "View",
-        "toolbar tabs show reveal hidden hover",
+        "sidebar toolbar tabs show reveal hidden hover float",
         [(&["ctrl+alt+shift+t"], None)]
     ),
     action!(
@@ -977,9 +977,9 @@ pub const ACTIONS: &[ActionDef] = &[
     ),
     action!(
         "client.tab_style.toggle",
-        "Toggle Toolbar Layout",
+        "Toggle Sidebar Position",
         "View",
-        "toolbar layout tabs vertical horizontal sidebar above left right",
+        "sidebar position edge layout tabs toolbar vertical horizontal side top bottom left right",
         [(&["ctrl+shift+s"], None)]
     ),
     action!(

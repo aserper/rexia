@@ -1,0 +1,364 @@
+//! When the sidebar shows, along whichever edge it lies: always, beside the panes; when the
+//! pointer comes near that edge, floating over the panes, with a glow on the edge that swells
+//! toward the pointer as it approaches; or only after Reveal Sidebar. Pane headers can be
+//! revealed the same way.
+use super::{Workspace, edge_glow::EdgeGlow};
+use crate::{
+    settings::{PaneHeaders, SidebarBehavior, SidebarEdge},
+    ui::theme::Theme,
+};
+use gpui::{AnyElement, Bounds, Context, Pixels, Point, Size, Window, div, prelude::*, px};
+use std::time::{Duration, Instant};
+
+/// How long a revealed sidebar or pane header stays without the pointer on it.
+const REVEAL_FOR: Duration = Duration::from_secs(4);
+/// How far past the floating sidebar the pointer can stray before it hides.
+const SLACK: f32 = 12.;
+/// The glow starts this many reveal distances from the edge and brightens toward it.
+const GLOW_REACH: f32 = 4.;
+/// How far the pointer moves along the edge before the glow is aimed again.
+const GLOW_STEP: f32 = 2.;
+/// The space between a floating sidebar and the window's edges.
+const FLOAT_MARGIN: f32 = 8.;
+
+/// What the floating sidebar and pane headers are doing right now.
+#[derive(Default)]
+pub struct Reveal {
+    /// A sidebar that isn't always shown is floating over the panes.
+    pub sidebar: bool,
+    /// The reveal keeps it until this moment, whatever the pointer does.
+    pub until: Option<Instant>,
+    /// How strongly the edge's swell should glow, from the pointer's nearness, 0 to 1.
+    pub glow: f32,
+    /// Where along the edge the glow was last aimed.
+    pub glow_along: f32,
+    /// The glow's motion as it chases those.
+    pub edge_glow: EdgeGlow,
+    /// The pane whose header Reveal Pane Header is showing.
+    pub header: Option<String>,
+    pub pointer: Point<Pixels>,
+    /// The window's size at the last draw, for the distance to the right and bottom edges.
+    pub window: Size<Pixels>,
+    _sidebar_timer: Option<gpui::Task<()>>,
+    _header_timer: Option<gpui::Task<()>>,
+}
+
+impl Workspace {
+    /// The sidebar floats over the panes instead of moving them, so showing it doesn't
+    /// resize every terminal.
+    pub(super) fn sidebar_floats(&self) -> bool {
+        self.settings.interface.sidebar_behavior != SidebarBehavior::Always
+    }
+
+    /// The panes' area in window coordinates, from the last paint.
+    pub fn pane_area(&self) -> Bounds<Pixels> {
+        self.area
+    }
+
+    /// Whether the floating sidebar is showing, for tests.
+    pub fn sidebar_revealed(&self) -> bool {
+        self.reveal.sidebar
+    }
+
+    /// How strongly the sidebar's edge glows, for tests.
+    pub fn sidebar_glow(&self) -> f32 {
+        self.reveal.glow
+    }
+
+    /// How strong the glow's swell is as drawn, for tests.
+    pub fn sidebar_swell(&self) -> f32 {
+        self.reveal.edge_glow.swell()
+    }
+
+    /// Whether `block`'s header shows, given the header setting and any reveal.
+    pub fn header_shown(&self, block: &str) -> bool {
+        self.settings.interface.pane_headers != PaneHeaders::Hidden
+            || self.reveal.header.as_deref() == Some(block)
+    }
+
+    pub(super) fn header_revealed(&self, block: &str) -> bool {
+        self.reveal.header.as_deref() == Some(block)
+    }
+
+    /// Where `at` is along the edge the sidebar lies along.
+    fn edge_along(&self, at: Point<Pixels>) -> f32 {
+        f32::from(if self.settings.interface.sidebar_edge.horizontal() {
+            at.x
+        } else {
+            at.y
+        })
+    }
+
+    /// How far `at` is from the edge the sidebar lies along.
+    fn edge_distance(&self, at: Point<Pixels>) -> f32 {
+        let window = self.reveal.window;
+        f32::from(match self.settings.interface.sidebar_edge {
+            SidebarEdge::Left => at.x,
+            SidebarEdge::Right => window.width - at.x,
+            SidebarEdge::Top => at.y,
+            SidebarEdge::Bottom => window.height - at.y,
+        })
+    }
+
+    /// Something in the floating sidebar is in use, so it stays while the pointer is away.
+    fn sidebar_held(&self) -> bool {
+        self.host_filter_open
+            || self.moving.is_some()
+            || self.context_menu.is_some()
+            || !self.filter.query.trim().is_empty()
+            || self
+                .reveal
+                .until
+                .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn pointer_on_sidebar(&self, at: Point<Pixels>) -> bool {
+        self.element_bounds("sidebar-float").is_some_and(|bounds| {
+            let slack = px(SLACK);
+            at.x >= bounds.left() - slack
+                && at.x <= bounds.right() + slack
+                && at.y >= bounds.top() - slack
+                && at.y <= bounds.bottom() + slack
+        })
+    }
+
+    /// The pointer moved: near the edge, a hover sidebar glows and then floats in; once
+    /// the pointer leaves it, it hides.
+    pub(super) fn track_pointer(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.reveal.pointer = at;
+        let interface = &self.settings.interface;
+        if interface.sidebar_behavior == SidebarBehavior::Always {
+            return;
+        }
+        if self.reveal.sidebar {
+            if !self.pointer_on_sidebar(at) && !self.sidebar_held() {
+                self.reveal.sidebar = false;
+                self.reveal.until = None;
+                cx.notify();
+            }
+            return;
+        }
+        if interface.sidebar_behavior != SidebarBehavior::Hover {
+            return;
+        }
+        let reach = interface.reveal_distance.max(1.);
+        let distance = self.edge_distance(at);
+        if distance <= reach {
+            self.reveal.sidebar = true;
+            self.reveal.glow = 0.;
+            self.reveal.edge_glow.clear();
+            cx.notify();
+            return;
+        }
+        let glow = glow_at(distance, reach);
+        let along = self.edge_along(at);
+        let followed = glow > 0. && (along - self.reveal.glow_along).abs() >= GLOW_STEP;
+        if glow != self.reveal.glow || followed {
+            self.reveal.glow = glow;
+            self.reveal.glow_along = along;
+            self.reveal.edge_glow.aim(along, glow);
+            cx.notify();
+        }
+    }
+
+    /// `client.toolbar.reveal`: float the sidebar in for a moment, or hide it again.
+    pub fn reveal_sidebar(&mut self, cx: &mut Context<Self>) {
+        if !self.sidebar_floats() {
+            return;
+        }
+        if self.reveal.sidebar {
+            self.reveal.sidebar = false;
+            self.reveal.until = None;
+            cx.notify();
+            return;
+        }
+        self.reveal_sidebar_for(REVEAL_FOR, cx);
+    }
+
+    fn reveal_sidebar_for(&mut self, time: Duration, cx: &mut Context<Self>) {
+        self.reveal.sidebar = true;
+        self.reveal.glow = 0.;
+        self.reveal.edge_glow.clear();
+        self.reveal.until = Some(Instant::now() + time);
+        self.reveal._sidebar_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(time).await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.reveal.until = None;
+                // Still showing while the pointer is on it or something in it is in use.
+                let pointer = ws.reveal.pointer;
+                if !ws.pointer_on_sidebar(pointer) && !ws.sidebar_held() {
+                    ws.reveal.sidebar = false;
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Show the sidebar for something in it, such as its filter: turned on when it's always
+    /// shown, floated in otherwise.
+    pub(super) fn show_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_floats() {
+            if !self.reveal.sidebar {
+                self.reveal_sidebar_for(REVEAL_FOR, cx);
+            }
+        } else if !self.settings.interface.sidebar {
+            self.settings.interface.sidebar = true;
+            self.save_settings();
+        }
+    }
+
+    /// `client.sidebar.toggle`: show or hide the sidebar; one that floats floats in or out.
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_floats() {
+            self.reveal_sidebar(cx);
+            return;
+        }
+        self.settings.interface.sidebar = !self.settings.interface.sidebar;
+        self.save_settings();
+        cx.notify();
+    }
+
+    /// The sidebar's height along the top or bottom: a row of tabs with room around it.
+    pub(super) fn sidebar_bar_height(&self) -> f32 {
+        let (_, _, tab_height) = self.settings.interface.sidebar_text_size.metrics();
+        tab_height + 16.
+    }
+
+    /// The sidebar floating over the panes, inset from its edge, as a panel.
+    pub(super) fn render_floating_sidebar(
+        &self,
+        content: AnyElement,
+        width: f32,
+        bar_height: f32,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let margin = px(FLOAT_MARGIN);
+        div()
+            .id("sidebar-float")
+            .occlude()
+            .absolute()
+            .flex()
+            .overflow_hidden()
+            .map(|d| match self.settings.interface.sidebar_edge {
+                SidebarEdge::Left => d
+                    .flex_col()
+                    .top(margin)
+                    .bottom(margin)
+                    .left(margin)
+                    .w(px(width)),
+                SidebarEdge::Right => d
+                    .flex_col()
+                    .top(margin)
+                    .bottom(margin)
+                    .right(margin)
+                    .w(px(width)),
+                SidebarEdge::Top => d.left(margin).right(margin).top(margin).h(px(bar_height)),
+                SidebarEdge::Bottom => d
+                    .left(margin)
+                    .right(margin)
+                    .bottom(margin)
+                    .h(px(bar_height)),
+            })
+            .rounded(theme.radius_large())
+            .bg(theme.sidebar)
+            .border_1()
+            .border_color(if theme.popup_borders {
+                theme.border
+            } else {
+                theme.overlay(0.14)
+            })
+            // Always shadowed, whatever popups do: it's what shows the sidebar floats.
+            .shadow_lg()
+            .child(self.track_bounds("sidebar-float".into(), cx))
+            .child(content)
+            .into_any_element()
+    }
+
+    /// The glow on a hover sidebar's edge, moved on to this frame; while it's still moving,
+    /// another frame is asked for.
+    pub(super) fn render_sidebar_glow(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.reveal.sidebar || self.settings.interface.sidebar_behavior != SidebarBehavior::Hover
+        {
+            return None;
+        }
+        let instant = cx.reduce_motion() || self.settings.interface.animation.duration().is_none();
+        if self
+            .reveal
+            .edge_glow
+            .advance(std::time::Instant::now(), instant)
+        {
+            window.request_animation_frame();
+        }
+        let edge = self.settings.interface.sidebar_edge;
+        let size = self.reveal.window;
+        let length = f32::from(if edge.horizontal() {
+            size.width
+        } else {
+            size.height
+        });
+        Some(self.reveal.edge_glow.render(edge, length, theme))
+    }
+
+    /// `client.pane_header.reveal`: show the focused pane's header for a moment.
+    pub fn reveal_pane_header(&mut self, cx: &mut Context<Self>) {
+        if self.settings.interface.pane_headers == PaneHeaders::Always {
+            return;
+        }
+        let focused = self
+            .model()
+            .view()
+            .and_then(|v| v.active_window()?.focused_block_id.clone());
+        if focused.is_some() && focused == self.reveal.header {
+            self.reveal.header = None;
+            cx.notify();
+            return;
+        }
+        self.reveal.header = focused;
+        self.reveal._header_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REVEAL_FOR).await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.reveal.header = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// `client.tab_style.toggle`: the sidebar moves from a side to the top or bottom, or
+    /// back.
+    pub fn toggle_sidebar_edge(&mut self, cx: &mut Context<Self>) {
+        self.settings.interface.toggle_sidebar_edge();
+        self.save_settings();
+        cx.notify();
+    }
+}
+
+/// The edge's glow with the pointer `distance` from it: none from `GLOW_REACH` reveal
+/// distances out, growing to full at the reveal distance, in steps of 5% so small moves
+/// don't redraw.
+fn glow_at(distance: f32, reach: f32) -> f32 {
+    let outer = reach * GLOW_REACH;
+    let glow = ((outer - distance) / (outer - reach)).clamp(0., 1.);
+    (glow * 20.).round() / 20.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::glow_at;
+
+    #[test]
+    fn the_glow_brightens_toward_the_reveal_distance() {
+        assert_eq!(glow_at(200., 24.), 0.);
+        assert_eq!(glow_at(96., 24.), 0.);
+        assert_eq!(glow_at(60., 24.), 0.5);
+        assert_eq!(glow_at(24., 24.), 1.);
+        assert!(glow_at(50., 24.) > glow_at(70., 24.));
+    }
+}

@@ -10,7 +10,22 @@ use gpui::{
 
 const FADE_HEIGHT: gpui::Pixels = px(14.);
 
+/// A list down the sidebar, or across it when the sidebar lies along the top or bottom.
+pub(super) fn sidebar_list(horizontal: bool, gap: f32) -> Div {
+    let list = div().flex().gap(px(gap));
+    if horizontal {
+        list.flex_row().items_center()
+    } else {
+        list.flex_col()
+    }
+}
+
 impl Workspace {
+    /// The sidebar lies along the top or bottom, its contents running across.
+    pub(super) fn sidebar_horizontal(&self) -> bool {
+        self.settings.interface.sidebar_edge.horizontal()
+    }
+
     fn sidebar_settings_changed(&self, cx: &mut Context<Self>) {
         self.save_settings();
         cx.notify();
@@ -386,7 +401,7 @@ impl Workspace {
             .items_center()
             .justify_end()
             .gap(px(2.))
-            .h(px(36.))
+            .when(!self.sidebar_horizontal(), |d| d.h(px(36.)))
             .px(px(10.))
             .child(
                 button("sidebar-new-session", "copy-plus")
@@ -416,47 +431,74 @@ impl Workspace {
     ) -> AnyElement {
         // The spacers travel with the rows; the fades stay over the viewport edges. A fade
         // only hides rows on an opaque sidebar; on a translucent one it would show as a band.
+        // Across the top or bottom, the list scrolls sideways and fades at its ends.
+        let horizontal = self.sidebar_horizontal();
         let surface = self.sidebar_surface(theme);
         let opaque = surface.a >= 1.;
-        let fade = |top| {
+        let fade = |start: bool| {
+            let angle = match (horizontal, start) {
+                (false, true) => 180.,
+                (false, false) => 0.,
+                (true, true) => 90.,
+                (true, false) => 270.,
+            };
             div()
                 .absolute()
-                .left_0()
-                .right_0()
-                .h(FADE_HEIGHT)
-                .when(top, |d| d.top_0())
-                .when(!top, |d| d.bottom_0())
+                .map(|d| {
+                    if horizontal {
+                        d.top_0().bottom_0().w(FADE_HEIGHT)
+                    } else {
+                        d.left_0().right_0().h(FADE_HEIGHT)
+                    }
+                })
+                .when(start && horizontal, |d| d.left_0())
+                .when(!start && horizontal, |d| d.right_0())
+                .when(start && !horizontal, |d| d.top_0())
+                .when(!start && !horizontal, |d| d.bottom_0())
                 .when(opaque, |d| {
                     d.bg(linear_gradient(
-                        if top { 180. } else { 0. },
+                        angle,
                         linear_color_stop(surface, 0.),
                         linear_color_stop(surface.opacity(0.), 1.),
                     ))
                 })
         };
+        let (start, end) = if horizontal {
+            ("sidebar-fade:left", "sidebar-fade:right")
+        } else {
+            ("sidebar-fade:top", "sidebar-fade:bottom")
+        };
         div()
             .relative()
             .flex()
-            .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
+            .map(|d| if horizontal { d.h_full() } else { d.flex_col() })
             .child(
                 content
                     .id(id)
                     .relative()
                     .flex()
-                    .flex_col()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
-                    .px(px(10.))
-                    .py(FADE_HEIGHT)
-                    .overflow_y_scroll()
+                    .map(|list| {
+                        if horizontal {
+                            list.items_center().px(FADE_HEIGHT).overflow_x_scroll()
+                        } else {
+                            list.flex_col()
+                                .px(px(10.))
+                                .py(FADE_HEIGHT)
+                                .overflow_y_scroll()
+                        }
+                    })
                     .when(id == "sidebar-sessions", |list| {
                         list.track_scroll(&self.sessions_scroll)
                     }),
             )
-            .child(fade(true).child(self.track_bounds("sidebar-fade:top".into(), cx)))
-            .child(fade(false).child(self.track_bounds("sidebar-fade:bottom".into(), cx)))
+            .child(fade(true).child(self.track_bounds(start.into(), cx)))
+            .child(fade(false).child(self.track_bounds(end.into(), cx)))
             .into_any_element()
     }
 
@@ -465,17 +507,26 @@ impl Workspace {
         let scroll = &self.sessions_scroll;
         let viewport = scroll.bounds();
         let inset = FADE_HEIGHT + px(4.);
-        let top = viewport.top() + inset;
-        let bottom = viewport.bottom() - inset;
-        let dy = if row.top() < top {
-            top - row.top()
-        } else if row.bottom() > bottom {
-            bottom - row.bottom()
+        let horizontal = self.sidebar_horizontal();
+        let (start, end, row_start, row_end) = if horizontal {
+            (viewport.left(), viewport.right(), row.left(), row.right())
+        } else {
+            (viewport.top(), viewport.bottom(), row.top(), row.bottom())
+        };
+        let (start, end) = (start + inset, end - inset);
+        let delta = if row_start < start {
+            start - row_start
+        } else if row_end > end {
+            end - row_end
         } else {
             return;
         };
         let mut offset = scroll.offset();
-        offset.y = (offset.y + dy).clamp(-scroll.max_offset().y, px(0.));
+        if horizontal {
+            offset.x = (offset.x + delta).clamp(-scroll.max_offset().x, px(0.));
+        } else {
+            offset.y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+        }
         scroll.set_offset(offset);
         cx.notify();
     }

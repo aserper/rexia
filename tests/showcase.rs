@@ -1,5 +1,5 @@
 //! Renders randomized screenshots for rexia.app. Each draws its own theme, corner radius,
-//! borders, fonts, toolbar, pane style and layout, and runs different programs on a
+//! borders, fonts, sidebar edge, pane style and layout, and runs different programs on a
 //! sample project, so the gallery shows what the settings can do.
 //!
 //! REXIA_TEST_SERVER names a disposable Rex server. The panes get this test's PATH, which
@@ -19,8 +19,8 @@ use rexia::{
         stream::CursorShape,
     },
     settings::{
-        FadeInactive, HostConfig, InterfaceSettings, PaneHeaders, PaneStyle, Settings,
-        SidebarTextSize, TerminalSettings, ToolbarLayout,
+        FadeInactive, HostConfig, InterfaceSettings, PaneHeaders, PaneStyle, Settings, SidebarEdge,
+        SidebarTextSize, TerminalSettings,
     },
     themes::ThemeChoice,
     ui::{fonts, icons::Assets, theme::Theme, workspace::Workspace},
@@ -244,7 +244,7 @@ struct Draws {
     radii: Deck<f32>,
     ui_fonts: Deck<&'static str>,
     mono_fonts: Deck<&'static str>,
-    toolbars: Deck<ToolbarLayout>,
+    edges: Deck<SidebarEdge>,
     layouts: Deck<Layout>,
     programs: Deck<usize>,
     large_turns: Deck<bool>,
@@ -259,11 +259,11 @@ impl Draws {
             radii: Deck::new(RADII),
             ui_fonts: Deck::new(ui_fonts),
             mono_fonts: Deck::new(mono_fonts),
-            toolbars: Deck::new(&[
-                ToolbarLayout::Above,
-                ToolbarLayout::Left,
-                ToolbarLayout::Above,
-                ToolbarLayout::Right,
+            edges: Deck::new(&[
+                SidebarEdge::Left,
+                SidebarEdge::Top,
+                SidebarEdge::Right,
+                SidebarEdge::Bottom,
             ]),
             layouts: Deck::new(LAYOUTS),
             programs: Deck::new(&(0..PROGRAMS.len()).collect::<Vec<_>>()),
@@ -287,7 +287,7 @@ impl Draws {
             font_size: *rng.pick(&[10.5, 11., 11.5, 12.]),
             line_height: *rng.pick(&[1.0, 1.1, 1.2]),
             padding: *rng.pick(&[8., 12., 16., 20.]),
-            toolbar: self.toolbars.draw(rng),
+            edge: self.edges.draw(rng),
             pane_style: *rng.pick(&[PaneStyle::Comfortable, PaneStyle::Compact]),
             pane_headers: if rng.chance(25) {
                 PaneHeaders::Hidden
@@ -305,7 +305,6 @@ impl Draws {
                 SidebarTextSize::Medium,
                 SidebarTextSize::Large,
             ]),
-            tabs_fill: rng.chance(50),
         }
     }
 
@@ -472,13 +471,12 @@ struct Look {
     font_size: f32,
     line_height: f32,
     padding: f32,
-    toolbar: ToolbarLayout,
+    edge: SidebarEdge,
     pane_style: PaneStyle,
     pane_headers: PaneHeaders,
     fade: FadeInactive,
     cursor: CursorShape,
     sidebar_text: SidebarTextSize,
-    tabs_fill: bool,
 }
 
 impl Look {
@@ -510,12 +508,11 @@ impl Look {
                 ..Default::default()
             },
             interface: InterfaceSettings {
-                toolbar_layout: self.toolbar,
+                sidebar_edge: self.edge,
                 pane_style: self.pane_style,
                 pane_headers: self.pane_headers,
                 fade_inactive: self.fade,
                 sidebar_text_size: self.sidebar_text,
-                tabs_fill: self.tabs_fill,
                 ..Default::default()
             },
             terminal: TerminalSettings {
@@ -544,7 +541,7 @@ impl Look {
             "terminal_font_size": self.font_size,
             "line_height": self.line_height,
             "padding": self.padding,
-            "toolbar": format!("{:?}", self.toolbar),
+            "sidebar_edge": format!("{:?}", self.edge),
             "pane_style": format!("{:?}", self.pane_style),
             "pane_headers": format!("{:?}", self.pane_headers),
             "fade_inactive": format!("{:?}", self.fade),

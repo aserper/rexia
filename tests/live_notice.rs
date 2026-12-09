@@ -111,9 +111,9 @@ fn notices_float_where_the_setting_says() {
             x + w,
             y + hgt
         );
-        // Top notices sit below the 48px toolbar; bottom ones near the bottom edge.
+        // Notices sit near the top or bottom edge; the sidebar is down the left.
         if position.top() {
-            assert!(y > 48. && y < 80., "{position:?} top at {y}");
+            assert!(y > 8. && y < 32., "{position:?} top at {y}");
         } else {
             assert!(
                 y + hgt > HEIGHT - 32. && y + hgt <= HEIGHT,

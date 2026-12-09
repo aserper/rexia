@@ -103,12 +103,11 @@ impl Workspace {
 
     /// `client.sidebar.filter.focus`: show the sessions sidebar and type into its filter.
     pub fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let interface = &mut self.settings.interface;
-        if !interface.sidebar || interface.activity_view {
-            interface.sidebar = true;
-            interface.activity_view = false;
+        if self.settings.interface.activity_view {
+            self.settings.interface.activity_view = false;
             self.save_settings();
         }
+        self.show_sidebar(cx);
         let handle = gpui::Focusable::focus_handle(self.filter.input.read(cx), cx);
         window.focus(&handle, cx);
         cx.notify();
@@ -168,12 +167,16 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let horizontal = self.sidebar_horizontal();
         let matches = self.filter_matches();
-        let mut list = div().flex().flex_col().gap(px(2.));
+        let mut list = super::sidebar::sidebar_list(horizontal, if horizontal { 6. } else { 2. });
         let mut last_host = None;
         for (index, found) in matches.iter().enumerate() {
             if last_host != Some(found.host) {
-                list = list.child(heading(self.hosts[found.host].config.label.clone(), theme));
+                list = list.child(
+                    heading(self.hosts[found.host].config.label.clone(), theme)
+                        .when(horizontal, |d| d.flex_none().py_0()),
+                );
                 last_host = Some(found.host);
             }
             let selected = index == self.filter.selected;
@@ -183,7 +186,10 @@ impl Workspace {
                 selected,
                 theme,
             )
-            .when(found.window.is_some(), |d| d.ml(px(18.)).h(px(28.)))
+            .when(found.window.is_some() && !horizontal, |d| {
+                d.ml(px(18.)).h(px(28.))
+            })
+            .when(horizontal, |d| d.flex_none().max_w(px(240.)))
             .child(
                 icon(if found.window.is_some() {
                     "terminal-2"
@@ -210,6 +216,7 @@ impl Workspace {
         if matches.is_empty() {
             list = list.child(
                 div()
+                    .flex_none()
                     .px(px(10.))
                     .py(px(8.))
                     .text_size(px(13.))

@@ -10,7 +10,7 @@ use crate::{
         onboarding::{self, CREATOR, STEPS},
         view::Block,
     },
-    settings::{PaneStyle, ToolbarLayout},
+    settings::{PaneStyle, SidebarEdge},
     ui::{icons::icon, theme::Theme},
 };
 use gpui::{
@@ -217,15 +217,21 @@ impl Workspace {
         match STEPS[index] {
             "look" => {
                 let i = &self.settings.interface;
-                let layout = |value: ToolbarLayout, label: &'static str| {
+                let layout = |value: SidebarEdge, label: &'static str| {
                     button(
                         format!("onboarding-layout-{label}"),
                         label,
-                        i.toolbar_layout == value,
+                        i.sidebar_edge == value,
                         theme,
                     )
                     .on_click(cx.listener(move |ws, _, _, cx| {
-                        ws.update_settings(|s| s.interface.toolbar_layout = value, cx)
+                        ws.update_settings(
+                            |s| {
+                                s.interface.sidebar_edge = value;
+                                s.interface.sidebar = true;
+                            },
+                            cx,
+                        )
                     }))
                 };
                 let style = |value: PaneStyle, label: &'static str| {
@@ -242,21 +248,22 @@ impl Workspace {
                 (
                     "How rexia looks",
                     "Colors, corners, borders and the interface font follow your Noctalia theme, \
-                     live. Choose where tabs go and how close panes sit; Settings has the rest.",
+                     live. Choose where the sidebar goes and how close panes sit; Settings has the rest.",
                     vec![
                         row(
                             "onboarding-tabs",
-                            "Tabs",
-                            "Above the panes, or down the sidebar.",
+                            "Sidebar",
+                            "Your hosts, sessions and tabs, along any edge.",
                             theme,
                         )
                         .child(
                             div()
                                 .flex()
                                 .gap(px(6.))
-                                .child(layout(ToolbarLayout::Above, "Above"))
-                                .child(layout(ToolbarLayout::Left, "Left"))
-                                .child(layout(ToolbarLayout::Right, "Right")),
+                                .child(layout(SidebarEdge::Left, "Left"))
+                                .child(layout(SidebarEdge::Right, "Right"))
+                                .child(layout(SidebarEdge::Top, "Top"))
+                                .child(layout(SidebarEdge::Bottom, "Bottom")),
                         )
                         .into_any_element(),
                         row("onboarding-panes", "Panes", "Space between panes.", theme)

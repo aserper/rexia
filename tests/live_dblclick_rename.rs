@@ -1,12 +1,12 @@
 //! Double-click to rename, against a real Rex server named by REXIA_TEST_SERVER: a
 //! double-click on a tab that wasn't selected only selects it (as in Rex for Mac); one on
-//! the selected tab, in the tab bar or the sidebar, renames it; one on a pane's title
-//! renames the pane.
+//! the selected tab, down the sidebar or across it along the top, renames it; one on a
+//! pane's title renames the pane.
 mod common;
 
 use common::{Harness, Sessions, focused_text};
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point};
-use rexia::rex::host::HostModel;
+use rexia::{rex::host::HostModel, settings::SidebarEdge};
 use serde_json::Value;
 
 fn double_click(h: &mut Harness, at: Point<Pixels>) {
@@ -53,7 +53,7 @@ fn double_clicks_rename_selected_tabs_and_pane_titles() {
     h.wait("the second tab", |m| selected(m).filter(|s| *s != first));
 
     // The first tab isn't selected: a double-click selects it, nothing more.
-    let at = center(&mut h, &format!("tab:{first}"));
+    let at = center(&mut h, &format!("side-tab:{first}"));
     double_click(&mut h, at);
     h.wait("the first tab selected", |m| {
         (selected(m).as_deref() == Some(first.as_str())).then_some(())
@@ -69,11 +69,25 @@ fn double_clicks_rename_selected_tabs_and_pane_titles() {
     assert_eq!(renaming, format!("tab {first}"));
     h.press("escape");
 
-    // The same from the sidebar's row for it.
-    let at = center(&mut h, &format!("side-tab:{first}"));
+    // The same with the sidebar along the top, its tabs running across.
+    let window = h.window;
+    h.cx.update(|cx| {
+        window
+            .update(cx, |ws, _, cx| {
+                ws.update_settings(|s| s.interface.sidebar_edge = SidebarEdge::Top, cx)
+            })
+            .unwrap()
+    });
+    h.pump();
+    let key = format!("side-tab:{first}");
+    let at = h
+        .wait_ui("the tab across the top", move |ws| {
+            ws.element_bounds(&key).filter(|b| b.top() < gpui::px(40.))
+        })
+        .center();
     double_click(&mut h, at);
-    let renaming = h.wait_ui("the rename prompt from the sidebar", |ws| ws.renaming());
-    println!("double-click on its sidebar row: renaming {renaming}");
+    let renaming = h.wait_ui("the rename prompt from the top", |ws| ws.renaming());
+    println!("double-click on it along the top: renaming {renaming}");
     assert_eq!(renaming, format!("tab {first}"));
     h.press("escape");
 

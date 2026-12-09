@@ -1,5 +1,5 @@
 //! Tooltips on buttons, against a real Rex server named by REXIA_TEST_SERVER: resting the
-//! pointer on a toolbar button shows its name and the keys bound to it, and a changed
+//! pointer on a sidebar button shows its name and the keys bound to it, and a changed
 //! shortcut shows in the tooltip.
 mod common;
 
@@ -49,53 +49,54 @@ fn buttons_show_their_names_and_shortcuts() {
         (!focused_text(m).trim().is_empty()).then_some(())
     });
 
-    // The toolbar: the sidebar toggle at its left, the split buttons at its right.
-    let sidebar = hover(&mut h, 25., 24.);
-    println!("sidebar toggle: {sidebar:?}");
-    assert_eq!(sidebar, "Toggle Sidebar  Ctrl+Shift+B");
-    let down = hover(&mut h, WIDTH - 25., 24.);
-    println!("split down: {down:?}");
-    assert_eq!(down, "Split Pane Down  Ctrl+Shift+E");
-    let right = hover(&mut h, WIDTH - 63., 24.);
-    println!("split right: {right:?}");
-    assert_eq!(right, "Split Pane Right  Ctrl+Shift+O");
+    // The sidebar's foot: New Session, then Add Host.
+    let button = |h: &mut Harness, key: &'static str| {
+        let at = h.wait_ui(key, |ws| ws.element_bounds(key)).center();
+        (f32::from(at.x), f32::from(at.y))
+    };
+    let (session_x, session_y) = button(&mut h, "sidebar-new-session");
+    let (host_x, host_y) = button(&mut h, "sidebar-add-host");
+    let new_session = hover(&mut h, session_x, session_y);
+    println!("new session: {new_session:?}");
+    assert_eq!(new_session, "New Session  Ctrl+Alt+Shift+N");
+    let add_host = hover(&mut h, host_x, host_y);
+    println!("add host: {add_host:?}");
+    assert_eq!(add_host, "Add Remote Host");
     h.screenshot("tooltip");
 
     // A new shortcut shows in the tooltip once the server takes it.
     h.run("client.shortcuts.edit", Value::Null);
-    h.type_text("split pane right");
+    h.type_text("new session");
     h.press("enter");
     assert_eq!(
         h.workspace(|ws| ws.recording_shortcut()).as_deref(),
-        Some("pane.split.right")
+        Some("session.new")
     );
     h.press("left");
     h.wait_ui("back at the filtered shortcut list", |ws| {
-        (ws.list_titles().first().map(String::as_str) == Some("Split Pane Right")).then_some(())
+        (ws.list_titles().first().map(String::as_str) == Some("New Session")).then_some(())
     });
-    assert!(h.workspace(|ws| !ws.settings.shortcuts.contains_key("pane.split.right")));
+    assert!(h.workspace(|ws| !ws.settings.shortcuts.contains_key("session.new")));
     h.press("enter");
     h.press("ctrl-alt-k");
     h.wait_ui("the new binding", |ws| {
-        ws.keys_for_action("pane.split.right")
+        ws.keys_for_action("session.new")
             .filter(|k| k.contains("ctrl+alt+k"))
     });
-    let right = hover(&mut h, WIDTH - 63., 24.);
-    println!("split right after Change Shortcut: {right:?}");
-    assert_eq!(right, "Split Pane Right  Ctrl+Alt+K");
+    let new_session = hover(&mut h, session_x, session_y);
+    println!("new session after Change Shortcut: {new_session:?}");
+    assert_eq!(new_session, "New Session  Ctrl+Alt+K");
 
     // Without a shortcut, only the name shows.
     h.run("client.shortcuts.edit", Value::Null);
-    h.type_text("split pane right");
+    h.type_text("new session");
     h.press("enter");
     h.press("backspace");
     h.wait_ui("the binding removed", |ws| {
-        ws.keys_for_action("pane.split.right")
-            .is_none()
-            .then_some(())
+        ws.keys_for_action("session.new").is_none().then_some(())
     });
-    let right = hover(&mut h, WIDTH - 63., 24.);
-    println!("split right without a shortcut: {right:?}");
-    assert_eq!(right, "Split Pane Right");
+    let new_session = hover(&mut h, session_x, session_y);
+    println!("new session without a shortcut: {new_session:?}");
+    assert_eq!(new_session, "New Session");
     drop(sessions);
 }

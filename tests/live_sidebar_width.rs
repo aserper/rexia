@@ -7,7 +7,7 @@ use common::{Harness, Sessions, focused_text};
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px,
 };
-use rexia::settings::ToolbarLayout;
+use rexia::settings::SidebarEdge;
 
 fn down(h: &mut Harness, x: f32, clicks: usize) {
     h.input(PlatformInput::MouseDown(MouseDownEvent {
@@ -106,7 +106,7 @@ fn sidebar_resizes_by_its_edge_and_remembers() {
     h.cx.update(|cx| {
         window
             .update(cx, |ws, _, cx| {
-                ws.update_settings(|s| s.interface.toolbar_layout = ToolbarLayout::Right, cx)
+                ws.update_settings(|s| s.interface.sidebar_edge = SidebarEdge::Right, cx)
             })
             .unwrap()
     });

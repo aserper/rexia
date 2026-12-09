@@ -135,7 +135,7 @@ fn tabs_and_pane_headers_show_hover_cards() {
     });
 
     // Resting on the first tab shows both its panes.
-    let tab = bounds(&mut h, &format!("tab:{first_tab}"));
+    let tab = bounds(&mut h, &format!("side-tab:{first_tab}"));
     let (target, lines) = rest_on(&mut h, tab.center());
     println!("tab card {target:?}:\n  {}", lines.join("\n  "));
     assert_eq!(target, CardTarget::Tab(first_tab.clone()));

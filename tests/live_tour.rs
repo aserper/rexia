@@ -8,7 +8,7 @@ use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
 use rexia::ui::workspace::SettingsSection;
 use rexia::{
     rex::host::{HostCommand, shell_layout},
-    settings::{PaneHeaders, Settings, ToolbarBehavior, ToolbarLayout},
+    settings::{PaneHeaders, Settings, SidebarBehavior, SidebarEdge},
 };
 use serde_json::{Value, json};
 
@@ -144,8 +144,8 @@ fn open(address: &str, session: &str, minimal: bool) -> Harness {
     let mut settings: Settings = common::test_settings(address, session);
     if minimal {
         let interface = &mut settings.interface;
-        interface.toolbar_layout = ToolbarLayout::Left;
-        interface.toolbar_behavior = ToolbarBehavior::Hidden;
+        interface.sidebar_edge = SidebarEdge::Left;
+        interface.sidebar_behavior = SidebarBehavior::Always;
         interface.pane_headers = PaneHeaders::Hidden;
     }
     Harness::open_with(settings, 1280., 800.)

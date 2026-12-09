@@ -1,5 +1,5 @@
-//! The main window: a toolbar with the session's tabs, a sidebar of hosts and sessions,
-//! and the active tab's panes laid out exactly as the server arranges them.
+//! The main window: a sidebar of hosts, sessions and tabs along any edge, and the active
+//! tab's panes laid out exactly as the server arranges them.
 mod actions;
 pub mod agents;
 mod attention;
@@ -9,6 +9,7 @@ pub mod context_menu;
 mod cursor_shaders;
 mod developer;
 pub mod dragging;
+mod edge_glow;
 mod extras;
 mod filter;
 mod floating_layout;
@@ -27,12 +28,14 @@ mod preferences;
 mod presentation;
 pub mod quick_look;
 pub mod remote;
+mod reveal;
 mod script_prompt;
 pub mod server_status;
 pub mod sessions;
 pub mod settings_search;
 pub mod shortcuts_page;
 mod sidebar;
+mod sidebar_tree;
 pub mod sidebar_width;
 mod ssh;
 pub mod ssh_questions;
@@ -40,13 +43,12 @@ pub mod tab_hints;
 pub mod tab_icons;
 pub mod tailscale_notes;
 mod themes_page;
-mod toolbar;
 pub mod updates;
 pub mod uploads;
 mod windows;
 
 use super::{
-    components::{SMALL_ICON_BUTTON_WIDTH, dot, heading, icon_button, small_icon_button, title},
+    components::{SMALL_ICON_BUTTON_WIDTH, dot, small_icon_button},
     fonts::{self, TerminalFont},
     icons::icon,
     terminal::{PaneEvent, TerminalPane},
@@ -64,8 +66,7 @@ use crate::{
         view::{self, Rect},
     },
     settings::{
-        FadeInactive, HighlightAnimation, HostConfig, PaneHeaders, PaneStyle, Settings,
-        ToolbarLayout,
+        FadeInactive, HighlightAnimation, HostConfig, PaneHeaders, PaneStyle, Settings, SidebarEdge,
     },
 };
 pub use actions::{Outcome, Target};
@@ -202,7 +203,7 @@ pub struct Workspace {
     /// The terminal font family's faces, read from fontconfig when the family changes.
     font_faces: Option<(String, Vec<fonts::Face>)>,
     sidebar_drag_width: Option<f32>,
-    reveal: toolbar::Reveal,
+    reveal: reveal::Reveal,
     highlight: highlight::Track,
     swipe: gestures::SwipeTracker,
     /// Each tab's tiled panes as autobalance last saw them, and the dividers people placed.
@@ -1078,12 +1079,6 @@ impl Workspace {
         );
     }
 
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.settings.interface.sidebar = !self.settings.interface.sidebar;
-        self.save_settings();
-        cx.notify();
-    }
-
     fn fraction(&self, at: Point<Pixels>) -> (f64, f64) {
         let size = self.area.size;
         let x = f64::from((at.x - self.area.origin.x) / size.width.max(px(1.)));
@@ -1228,745 +1223,6 @@ impl Workspace {
 
     fn drag_input_active(&self) -> bool {
         self.drag.is_some() || self.moving.is_some() || self.sidebar_resizing.is_some()
-    }
-
-    fn render_toolbar(
-        &self,
-        model: &HostModel,
-        session_label: Option<String>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let motion = self.status_motion(cx);
-        let view = model.view();
-        let active_window = view.and_then(|v| v.active_window_id.clone());
-        let fill = self.settings.interface.tabs_fill;
-        let count = view.map_or(0, |v| v.windows.len());
-        let tabs: Vec<AnyElement> = view
-            .map(|v| v.windows.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .map(|(index, window)| {
-                let id = window.id().to_owned();
-                let active = active_window.as_deref() == Some(window.id());
-                let label = titles::tab_title(window, model);
-                let activity = self.tab_mark(self.active, window, model);
-                let muted = self.tab_muted(self.active, window.id());
-                // Filling tabs show a background only when there's more than one.
-                let lone = fill && count < 2;
-                let raised = active && !lone;
-                let (fg, bg) = if raised {
-                    (theme.text, theme.background.blend(theme.overlay(0.09)))
-                } else if active {
-                    (theme.text, theme.background)
-                } else {
-                    (theme.text.opacity(0.75), theme.background)
-                };
-                let select_id = id.clone();
-                let close_id = id.clone();
-                let tab_id = id.clone();
-                div()
-                    .id(SharedString::from(format!("tab-{index}")))
-                    .group("tab")
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(30.))
-                    .min_w(px(120.))
-                    .when(fill, |d| d.flex_1())
-                    .when(!fill, |d| d.max_w(px(240.)))
-                    .px(px(10.))
-                    .rounded(theme.radius())
-                    .bg(bg)
-                    .text_color(fg)
-                    .border_1()
-                    .border_color(if raised {
-                        theme.overlay(0.06)
-                    } else {
-                        theme.text.opacity(0.)
-                    })
-                    .when(!active, |d| d.hover(|d| d.bg(theme.overlay(0.05))))
-                    .cursor_pointer()
-                    .hoverable_tooltip(self.hover_card(hover_card::CardTarget::Tab(id.clone()), cx))
-                    .tooltip_show_delay(hover_card::SHOW_DELAY)
-                    .relative()
-                    .child(self.track_bounds(format!("tab:{id}"), cx))
-                    .on_click(
-                        cx.listener(move |ws, event: &gpui::ClickEvent, window, cx| {
-                            ws.tab_clicked(select_id.clone(), event.click_count(), window, cx)
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener({
-                            let id = id.clone();
-                            move |ws, event: &gpui::MouseDownEvent, _, _| {
-                                ws.tab_pressed(&id, active, event.click_count);
-                                ws.press_for_drag(dragging::Grab::Tab(id.clone()), event.position)
-                            }
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener({
-                            let id = id.clone();
-                            move |ws, event: &gpui::MouseDownEvent, _, cx| {
-                                ws.open_tab_menu(id.clone(), event.position, cx);
-                                cx.stop_propagation();
-                            }
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Middle,
-                        cx.listener(move |ws, _, _, cx| {
-                            ws.request_close(close_guard::CloseTarget::Tab(close_id.clone()), cx)
-                        }),
-                    )
-                    .child({
-                        let icons = self.tab_icon_list(&tab_id, false, model);
-                        tab_icons::with_status(
-                            tab_icons::render_icons(
-                                &icons,
-                                self.settings.interface.shell_icon_theme,
-                                fg,
-                                bg,
-                                14.,
-                                theme,
-                            ),
-                            if icons.is_empty() {
-                                0.
-                            } else {
-                                tab_icons::stack_width(14., icons.len() as u8)
-                            },
-                            14.,
-                            activity.map(|(state, _)| state),
-                            bg,
-                            motion,
-                            theme,
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_size(px(13.))
-                            .child(label),
-                    )
-                    .when(muted, |d| d.child(muted_mark(fg, theme)))
-                    .children(self.tab_hint_chip(index + 1, false, theme))
-                    .children(
-                        activity
-                            .filter(|(state, _)| *state == ProgramState::Working)
-                            .map(|(state, badge)| activity_mark(state, badge, motion, theme)),
-                    )
-                    .child(
-                        div().invisible().group_hover("tab", |d| d.visible()).child(
-                            small_icon_button(
-                                SharedString::from(format!("tab-close-{index}")),
-                                "x",
-                                fg,
-                                theme,
-                                cx.listener(move |ws, _, _, cx| {
-                                    ws.request_close(close_guard::CloseTarget::Tab(id.clone()), cx)
-                                }),
-                            )
-                            .tooltip(self.tip("client.tab.close", None)),
-                        ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-
-        div()
-            .id("toolbar")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .h(px(toolbar::TOOLBAR_HEIGHT))
-            .px(px(10.))
-            .bg(theme.background)
-            .border_b(theme.border_width)
-            .border_color(theme.border)
-            .child(
-                icon_button(
-                    "toggle-sidebar",
-                    "layout-sidebar",
-                    theme,
-                    cx.listener(|ws, _, _, cx| ws.toggle_sidebar(cx)),
-                )
-                .tooltip(self.tip("client.sidebar.toggle", None)),
-            )
-            .children(session_label.map(|label| {
-                div()
-                    .relative()
-                    .flex_none()
-                    .mx(px(4.))
-                    .child(self.track_bounds("toolbar-session-label".into(), cx))
-                    .child(title(label, theme))
-            }))
-            .child(
-                div()
-                    .id("tabs")
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(6.))
-                    .overflow_x_scroll()
-                    .children(tabs)
-                    .child(
-                        icon_button(
-                            "new-tab",
-                            "plus",
-                            theme,
-                            cx.listener(|ws, _, _, cx| ws.new_tab(cx)),
-                        )
-                        .tooltip(self.tip("client.tab.new", None)),
-                    ),
-            )
-            .child(
-                icon_button(
-                    "split-right",
-                    "layout-columns",
-                    theme,
-                    cx.listener(|ws, _, _, cx| ws.split(None, true, true, cx)),
-                )
-                .tooltip(self.tip("pane.split.right", None)),
-            )
-            .child(
-                icon_button(
-                    "split-down",
-                    "layout-rows",
-                    theme,
-                    cx.listener(|ws, _, _, cx| ws.split(None, false, true, cx)),
-                )
-                .tooltip(self.tip("pane.split.down", None)),
-            )
-            .into_any_element()
-    }
-
-    fn render_sidebar(
-        &self,
-        visible: &HostModel,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let motion = self.status_motion(cx);
-        let hover = self.dragging().is_none();
-        let (session_text, tab_text, tab_height) =
-            self.settings.interface.sidebar_text_size.metrics();
-        let mut list = div().flex().flex_col().gap(px(14.));
-        let mut any_host = false;
-        for (index, host) in self.hosts.iter().enumerate() {
-            let host_id = &host.config.id;
-            let snapshot;
-            let model = if index == self.active {
-                visible
-            } else {
-                snapshot = host.handle.snapshot();
-                &snapshot
-            };
-            if !self.show_sidebar_host(host_id, &model.connection) {
-                continue;
-            }
-            any_host = true;
-            let collapsed = self.settings.sidebar.collapsed_hosts.contains(host_id);
-            let active_host = index == self.active;
-            let host_surface = theme.sidebar;
-            let status = match &model.connection {
-                crate::rex::host::Connection::Connected => None,
-                crate::rex::host::Connection::Connecting => Some("Connecting…".to_owned()),
-                crate::rex::host::Connection::Disconnected(reason) => Some(reason.clone()),
-            };
-            let mut group = div()
-                .flex()
-                .flex_col()
-                .gap(dragging::SESSION_ROW_GAP)
-                .child(
-                    div()
-                        .id(SharedString::from(format!("host-row-{host_id}")))
-                        .group("host-row")
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .h(px(tab_height))
-                        .pl(px(6.))
-                        .pr(px(4.))
-                        .rounded(theme.radius())
-                        .cursor_pointer()
-                        .when(hover, |d| d.hover(|d| d.bg(theme.overlay(SIDEBAR_HOVER))))
-                        .child(self.track_bounds(format!("host-disclosure:{host_id}"), cx))
-                        .on_click(cx.listener({
-                            let host_id = host_id.clone();
-                            move |ws, _, _, cx| ws.toggle_host_collapsed(&host_id, cx)
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(8.))
-                                .text_size(px(tab_text))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(if collapsed {
-                                    theme.text_muted
-                                } else {
-                                    theme.text
-                                })
-                                .child(self.host_icon(host_id, active_host).unwrap_or_else(|| {
-                                    icon("device-desktop")
-                                        .flex_none()
-                                        .size(px(16.))
-                                        .text_color(theme.text_muted)
-                                        .into_any_element()
-                                }))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .whitespace_nowrap()
-                                        .child(host.config.label.clone()),
-                                ),
-                        )
-                        .child(
-                            small_icon_button(
-                                SharedString::from(format!("host-new-{index}")),
-                                "plus",
-                                theme.text_muted,
-                                theme,
-                                cx.listener(move |ws, _, _, cx| ws.new_session(index, cx)),
-                            )
-                            .invisible()
-                            .when(hover, |d| d.group_hover("host-row", |d| d.visible()))
-                            .tooltip(self.tip("session.new", None)),
-                        ),
-                );
-            if collapsed {
-                list = list.child(group);
-                continue;
-            }
-            if let Some(status) = status {
-                group = group.child(
-                    div()
-                        .px(px(10.))
-                        .pb(px(4.))
-                        .text_size(px(12.))
-                        .text_color(theme.error)
-                        .child(status),
-                );
-            }
-            let preview = self.sidebar_preview_rows(
-                dragging::SidebarList::Sessions(index),
-                model
-                    .sessions
-                    .iter()
-                    .map(|session| session.session_id.as_str()),
-            );
-            let mut sessions: Vec<_> = model.sessions.iter().collect();
-            if let Some(preview) = &preview {
-                sessions.sort_by_key(|s| preview.order.iter().position(|id| id == &s.session_id));
-                if preview.animating && !cx.reduce_motion() {
-                    window.request_animation_frame();
-                }
-            }
-            for session in sessions {
-                let selected = active_host && model.selected.as_ref() == Some(&session.session_id);
-                let id = session.session_id.clone();
-                let expanded = !self.settings.sidebar.session_collapsed(host_id, &id);
-                // An expanded session's tabs carry its marks, as in Rex.
-                let activity = (!expanded)
-                    .then(|| self.session_mark(index, &session.session_id, model))
-                    .flatten();
-                let (offset, grabbed) = preview.as_ref().map_or((px(0.), false), |preview| {
-                    preview.placement(&id, cx.reduce_motion())
-                });
-                let mut session_group = div()
-                    .id(SharedString::from(format!("session-group-{index}-{id}")))
-                    .relative()
-                    .top(offset)
-                    .flex()
-                    .flex_col()
-                    .gap(dragging::SESSION_ROW_GAP)
-                    .when(grabbed, |d| {
-                        d.bg(host_surface)
-                            .when(self.sidebar_drag_has_ghost(), |d| d.opacity(0.))
-                    })
-                    .child(self.track_bounds(format!("session-group:{index}:{id}"), cx))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "session-{index}-{}",
-                                session.session_id
-                            )))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .px(px(4.))
-                            .h(px(tab_height - 4.))
-                            .mt(px(4.))
-                            .rounded(theme.radius())
-                            .cursor_pointer()
-                            .text_color(theme.text_muted)
-                            .when(hover, |d| d.hover(|d| d.bg(theme.overlay(SIDEBAR_HOVER))))
-                            .when(grabbed, |d| d.bg(theme.overlay(0.16)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .pl(px(4.))
-                                    .text_size(px(session_text - 0.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(disclosure_color(
-                                        theme,
-                                        host_surface,
-                                        selected,
-                                        expanded,
-                                    ))
-                                    .child(session.label.clone()),
-                            )
-                            .children(
-                                activity.map(|(state, badge)| {
-                                    activity_mark(state, badge, motion, theme)
-                                }),
-                            )
-                            // Row actions, shown while the pointer is on the row.
-                            .child(
-                                div()
-                                    .flex()
-                                    .invisible()
-                                    .when(hover, |d| d.group_hover("session-row", |d| d.visible()))
-                                    .child(
-                                        small_icon_button(
-                                            SharedString::from(format!(
-                                                "session-new-tab-{index}-{id}"
-                                            )),
-                                            "plus",
-                                            theme.text_muted,
-                                            theme,
-                                            cx.listener({
-                                                let id = id.clone();
-                                                move |ws, _, _, cx| {
-                                                    ws.set_session_expanded(
-                                                        index,
-                                                        id.clone(),
-                                                        true,
-                                                        cx,
-                                                    );
-                                                    ws.new_tab_in(index, id.clone(), cx);
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation()
-                                        })
-                                        .relative()
-                                        .child(self.track_bounds(
-                                            format!("session-new-tab:{index}:{id}"),
-                                            cx,
-                                        ))
-                                        .tooltip(self.tip("client.tab.new", None)),
-                                    )
-                                    .child(
-                                        small_icon_button(
-                                            SharedString::from(format!(
-                                                "session-close-{index}-{id}"
-                                            )),
-                                            "x",
-                                            theme.text_muted,
-                                            theme,
-                                            {
-                                                let id = id.clone();
-                                                cx.listener(move |ws, _, window, cx| {
-                                                    cx.stop_propagation();
-                                                    ws.close_session(index, id.clone(), window, cx)
-                                                })
-                                            },
-                                        )
-                                        .tooltip(self.tip("session.close", None)),
-                                    ),
-                            )
-                            .relative()
-                            .group("session-row")
-                            .child(self.track_bounds(format!("session:{index}:{id}"), cx))
-                            .on_mouse_down(MouseButton::Left, {
-                                let id = id.clone();
-                                cx.listener(move |ws, event: &gpui::MouseDownEvent, _, _| {
-                                    ws.press_session_for_drag(index, id.clone(), event.position);
-                                })
-                            })
-                            .on_mouse_down(MouseButton::Right, {
-                                let id = id.clone();
-                                cx.listener(move |ws, event: &gpui::MouseDownEvent, _, cx| {
-                                    ws.open_session_menu(index, id.clone(), event.position, cx);
-                                    cx.stop_propagation();
-                                })
-                            })
-                            .on_click(cx.listener(move |ws, _, _, cx| {
-                                if ws.sidebar_drag_consumed {
-                                    return;
-                                }
-                                ws.set_session_expanded(index, id.clone(), !expanded, cx);
-                            })),
-                    );
-                if expanded && let Some(view) = model.views.get(&session.session_id) {
-                    let preview = self.sidebar_preview_rows(
-                        dragging::SidebarList::Tabs(index, session.session_id.clone()),
-                        view.windows.iter().map(|window| window.id()),
-                    );
-                    let mut tabs: Vec<_> = view.windows.iter().enumerate().collect();
-                    if let Some(preview) = &preview {
-                        tabs.sort_by_key(|(_, window)| {
-                            preview.order.iter().position(|id| id == window.id())
-                        });
-                        if preview.animating && !cx.reduce_motion() {
-                            window.request_animation_frame();
-                        }
-                    }
-                    for (number, window) in tabs {
-                        let active =
-                            selected && view.active_window_id.as_deref() == Some(window.id());
-                        let window_id = window.id().to_owned();
-                        let (label, path) = titles::sidebar_tab_title(window, model);
-                        let mark = self.tab_mark(index, window, model);
-                        let active_fill = theme.overlay(SIDEBAR_SELECTED);
-                        let (offset, grabbed) =
-                            preview.as_ref().map_or((px(0.), false), |preview| {
-                                preview.placement(&window_id, cx.reduce_motion())
-                            });
-                        session_group = session_group.child(
-                            div()
-                                .id(SharedString::from(format!("side-tab-{window_id}")))
-                                .group("side-tab")
-                                .top(offset)
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .pl(px(6.))
-                                .pr(px(4.))
-                                .h(px(tab_height))
-                                .rounded(theme.radius())
-                                .border_1()
-                                .border_color(theme.text.opacity(0.))
-                                .cursor_pointer()
-                                .text_size(px(tab_text))
-                                .when(active, |d| {
-                                    d.bg(active_fill)
-                                        .border_color(theme.overlay(0.08))
-                                        .text_color(theme.text)
-                                })
-                                .when(!active, |d| {
-                                    d.text_color(theme.text.opacity(0.85)).when(hover, |d| {
-                                        d.hover(|d| d.bg(theme.overlay(SIDEBAR_HOVER)))
-                                    })
-                                })
-                                .when(grabbed, |d| {
-                                    d.bg(host_surface.blend(active_fill))
-                                        .when(self.sidebar_drag_has_ghost(), |d| d.opacity(0.))
-                                })
-                                .child({
-                                    let row_surface = if active {
-                                        host_surface.blend(active_fill)
-                                    } else {
-                                        host_surface
-                                    };
-                                    tab_icons::with_status(
-                                        tab_icons::render_icons(
-                                            &self.icons_for_tab(window, model, active, true),
-                                            self.settings.interface.shell_icon_theme,
-                                            if active { theme.text } else { theme.text_muted },
-                                            row_surface,
-                                            13.,
-                                            theme,
-                                        ),
-                                        tab_icons::stack_width(
-                                            13.,
-                                            tab_icons::icon_limit(&self.settings.interface, true),
-                                        ),
-                                        13.,
-                                        mark.map(|(state, _)| state),
-                                        row_surface,
-                                        motion,
-                                        theme,
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap(px(4.))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .when(path.is_some(), |d| d.max_w(relative(0.65)))
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
-                                                .child(label),
-                                        )
-                                        .children(path.map(|path| {
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
-                                                .text_color(theme.text_muted)
-                                                .child(path)
-                                        })),
-                                )
-                                .when(selected, |d| {
-                                    d.children(self.tab_hint_chip(number + 1, false, theme))
-                                })
-                                .when(self.tab_muted(index, window.id()), |d| {
-                                    d.child(muted_mark(theme.text_muted, theme))
-                                })
-                                .children(
-                                    mark.filter(|(state, _)| *state == ProgramState::Working)
-                                        .map(|(state, badge)| {
-                                            activity_mark(state, badge, motion, theme)
-                                        }),
-                                )
-                                // Close, shown while the pointer is on the row.
-                                .when(selected, |d| {
-                                    d.child(
-                                        div()
-                                            .invisible()
-                                            .when(hover, |d| {
-                                                d.group_hover("side-tab", |d| d.visible())
-                                            })
-                                            .child(
-                                                small_icon_button(
-                                                    SharedString::from(format!(
-                                                        "side-tab-close-{window_id}"
-                                                    )),
-                                                    "x",
-                                                    if active {
-                                                        theme.text
-                                                    } else {
-                                                        theme.text_muted
-                                                    },
-                                                    theme,
-                                                    {
-                                                        let id = window_id.clone();
-                                                        cx.listener(move |ws, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            ws.request_close(
-                                                                close_guard::CloseTarget::Tab(
-                                                                    id.clone(),
-                                                                ),
-                                                                cx,
-                                                            )
-                                                        })
-                                                    },
-                                                )
-                                                .tooltip(self.tip("client.tab.close", None)),
-                                            ),
-                                    )
-                                })
-                                .on_mouse_down(MouseButton::Left, {
-                                    let id = window_id.clone();
-                                    let session = session.session_id.clone();
-                                    cx.listener(move |ws, event: &gpui::MouseDownEvent, _, _| {
-                                        ws.tab_pressed(
-                                            &id,
-                                            active && index == ws.active,
-                                            event.click_count,
-                                        );
-                                        ws.press_sidebar_drag(
-                                            dragging::Grab::SidebarTab(
-                                                index,
-                                                session.clone(),
-                                                id.clone(),
-                                            ),
-                                            session.clone(),
-                                            event.position,
-                                        );
-                                    })
-                                })
-                                .when(selected, |d| {
-                                    d.on_mouse_down(MouseButton::Right, {
-                                        let id = window_id.clone();
-                                        cx.listener(
-                                            move |ws, event: &gpui::MouseDownEvent, _, cx| {
-                                                if index != ws.active {
-                                                    ws.switch_host(index, cx);
-                                                }
-                                                ws.open_tab_menu(id.clone(), event.position, cx);
-                                                cx.stop_propagation();
-                                            },
-                                        )
-                                    })
-                                })
-                                .when(selected && hover, |d| {
-                                    d.hoverable_tooltip(self.hover_card(
-                                        hover_card::CardTarget::Tab(window_id.clone()),
-                                        cx,
-                                    ))
-                                    .tooltip_show_delay(hover_card::SHOW_DELAY)
-                                })
-                                .relative()
-                                .child(self.track_bounds(format!("side-tab:{window_id}"), cx))
-                                .on_click(cx.listener({
-                                    let session = session.session_id.clone();
-                                    move |ws, event: &gpui::ClickEvent, window, cx| {
-                                        if ws.sidebar_drag_consumed {
-                                            return;
-                                        }
-                                        if selected {
-                                            ws.tab_clicked(
-                                                window_id.clone(),
-                                                event.click_count(),
-                                                window,
-                                                cx,
-                                            );
-                                        } else {
-                                            ws.select_session(index, session.clone(), cx);
-                                            ws.focus_tab(index, session.clone(), window_id.clone());
-                                        }
-                                    }
-                                })),
-                        );
-                    }
-                }
-                group = group.child(session_group);
-            }
-            list = list.child(group);
-        }
-        if !any_host {
-            list = list.child(heading("No hosts match", theme));
-        }
-        let combined = self.settings.interface.activity_below_sessions;
-        let sessions = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(6.))
-            .when(combined, |d| d.min_h(relative(0.5)).pb(px(14.)))
-            .child(self.render_sessions_header(theme, cx))
-            .map(|d| {
-                if self.filter.query.trim().is_empty() {
-                    d.child(list)
-                } else {
-                    d.child(self.render_filter_results(theme, cx))
-                }
-            });
-        let content = div().child(sessions).when(combined, |d| {
-            d.child(self.track_bounds("sessions-sidebar".into(), cx))
-                .child(self.render_sidebar_activity(true, theme, cx))
-        });
-        self.sidebar_scroll("sidebar-sessions", content, theme, cx)
     }
 
     fn render_panes(
@@ -3287,13 +2543,21 @@ impl Render for Workspace {
         let theme = Theme::get(cx).clone();
         let mut model = self.model();
         let loading_tab = self.apply_presented_tab(&mut model);
-        let layout = self.settings.interface.toolbar_layout;
-        let floats = self.toolbar_floats();
-        let shown = self.toolbar_visible();
-        let slide = self.sidebar_slide(self.settings.interface.sidebar, cx);
-        // A hiding sidebar is still drawn while it slides away.
-        let sidebar_drawn =
-            self.settings.interface.sidebar || slide.is_some_and(|(showing, _)| !showing);
+        let edge = self.settings.interface.sidebar_edge;
+        let horizontal = edge.horizontal();
+        let floats = self.sidebar_floats();
+        self.reveal.window = window.viewport_size();
+        if !floats {
+            self.reveal.sidebar = false;
+            self.reveal.glow = 0.;
+        }
+        // An always-shown sidebar slides in and out beside the panes; one that isn't floats
+        // over them while it's revealed.
+        let docked_shown = !floats && self.settings.interface.sidebar;
+        let slide = self.sidebar_slide(docked_shown, cx);
+        let docked_drawn = docked_shown || slide.is_some_and(|(showing, _)| !showing);
+        let floating_drawn = floats && self.reveal.sidebar;
+        let sidebar_drawn = docked_drawn || floating_drawn;
         let activity_only = self.settings.interface.activity_view;
         let sidebar_target = (sidebar_drawn && !activity_only)
             .then(|| {
@@ -3307,89 +2571,56 @@ impl Render for Workspace {
             self.sidebar_scroll_pending = sidebar_target.is_some();
             self.sidebar_scroll_target = sidebar_target;
         }
-        let session_label = (!sidebar_drawn || activity_only).then(|| {
-            model
-                .view()
-                .map(|v| v.label.clone())
-                .filter(|l| !l.is_empty())
-                .unwrap_or_else(|| "No session".into())
-        });
-        let top_bar = if !layout.vertical() && shown {
-            Some(self.render_toolbar(&model, session_label.clone(), &theme, cx))
-        } else {
-            None
-        };
-        let (toolbar, floating_bar) = if floats {
-            (None, top_bar)
-        } else {
-            (top_bar, None)
-        };
         let sidebar_width = self.sidebar_width();
-        let sidebar = if sidebar_drawn {
-            let list = if activity_only {
-                self.render_sidebar_activity(false, &theme, cx)
-            } else {
-                self.render_sidebar(&model, window, &theme, cx)
-            };
-            let content = div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(list)
-                .child(self.render_sidebar_footer(&theme, cx));
-            let side_bar = if layout.vertical() && shown {
-                Some(self.render_side_toolbar(session_label, &theme, cx))
-            } else {
-                None
-            };
-            let column = div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w(px(sidebar_width))
-                .h_full();
-            // A floating toolbar covers the top of the list instead of pushing it down.
-            let column = match side_bar {
-                Some(bar) if floats => column.child(content).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .bg(self.sidebar_surface(&theme))
-                        .child(bar),
-                ),
-                Some(bar) => column.child(bar).child(content),
-                None => column.child(content),
-            };
-            // Sliding in or out, the sidebar's width grows or shrinks; its contents stay
-            // their width and are cut off.
-            Some(match slide {
+        let bar_height = self.sidebar_bar_height();
+        let content =
+            sidebar_drawn.then(|| self.render_sidebar_content(&model, window, &theme, cx));
+        let (docked, floating) = if floating_drawn {
+            (None, content)
+        } else {
+            (content, None)
+        };
+        let docked = docked.map(|content| {
+            let frame = div().relative().flex().flex_none().child(content).map(|d| {
+                if horizontal {
+                    d.w_full().h(px(bar_height))
+                } else {
+                    d.flex_col().h_full().w(px(sidebar_width))
+                }
+            });
+            // Sliding in or out, the sidebar grows or shrinks across its edge; its contents
+            // stay their size and are cut off.
+            match slide {
                 Some((showing, moves)) => {
                     let style = self.settings.interface.animation;
+                    let full = if horizontal {
+                        bar_height
+                    } else {
+                        sidebar_width
+                    };
                     div()
                         .flex_none()
-                        .h_full()
                         .overflow_hidden()
-                        .child(column)
+                        .map(|d| if horizontal { d.w_full() } else { d.h_full() })
+                        .child(frame)
                         .with_animation(
                             ("sidebar-slide", moves as usize),
                             gpui::Animation::new(style.duration().unwrap_or_default())
                                 .with_easing(motion::easing(style)),
                             move |el, t| {
                                 let shown = if showing { t } else { 1. - t };
-                                el.w(px(sidebar_width * shown))
+                                if horizontal {
+                                    el.h(px(full * shown))
+                                } else {
+                                    el.w(px(full * shown))
+                                }
                             },
                         )
                         .into_any_element()
                 }
-                None => column.into_any_element(),
-            })
-        } else {
-            None
-        };
+                None => frame.into_any_element(),
+            }
+        });
         let (panes, shared_actions) = if loading_tab {
             let previous_available = model
                 .view()
@@ -3413,23 +2644,31 @@ impl Render for Workspace {
         } else {
             self.render_panes(&model, &theme, cx)
         };
-        // The sidebar's surface spans the row, so the panes sit on it.
+        // The sidebar's surface spans the window, so the panes sit on it.
         let row = div()
             .relative()
             .flex()
             .flex_1()
+            .min_w_0()
             .min_h_0()
+            .when(horizontal, |d| d.flex_col())
             .bg(self.sidebar_surface(&theme));
-        // The sidebar's edge goes over both sides of the seam, drawn after the panes so
+        // The side sidebar's edge goes over both sides of the seam, drawn after the panes so
         // its pane side can be grabbed too. Not while the sidebar slides.
-        let edge = (sidebar.is_some() && slide.is_none())
-            .then(|| self.render_sidebar_edge(layout, sidebar_width, cx));
-        let body = match sidebar {
-            Some(side) if layout == ToolbarLayout::Right => row.child(panes).child(side),
+        let resize = (docked.is_some() && slide.is_none() && !horizontal)
+            .then(|| self.render_sidebar_edge(edge, sidebar_width, cx));
+        let body = match docked {
+            Some(side) if matches!(edge, SidebarEdge::Right | SidebarEdge::Bottom) => {
+                row.child(panes).child(side)
+            }
             Some(side) => row.child(side).child(panes),
             None => row.child(panes),
         }
-        .children(edge);
+        .children(resize);
+        let glow = self.render_sidebar_glow(&theme, window, cx);
+        let floating = floating.map(|content| {
+            self.render_floating_sidebar(content, sidebar_width, bar_height, &theme, cx)
+        });
         if self.notice.is_none() {
             self.notice_area = None;
             self.notice_hovered = false;
@@ -3439,6 +2678,18 @@ impl Render for Workspace {
             self.collapsed_notice = None;
         }
         let position = self.settings.notifications.notice_position;
+        // Notices keep clear of a sidebar docked along the edge they're near.
+        let docked_along = |side: SidebarEdge| {
+            if !floats && self.settings.interface.sidebar && edge == side {
+                bar_height
+            } else {
+                0.
+            }
+        };
+        let (notice_top, notice_bottom) = (
+            16. + docked_along(SidebarEdge::Top),
+            16. + docked_along(SidebarEdge::Bottom),
+        );
         let entity = cx.entity();
         let notice = self.notice.clone().map(|message| {
             let copy_link = self.notice_forward_link(&message);
@@ -3551,8 +2802,8 @@ impl Render for Workspace {
                 .absolute()
                 .left(px(16.))
                 .right(px(16.))
-                .when(position.top(), |d| d.top(px(60.)))
-                .when(!position.top(), |d| d.bottom(px(16.)))
+                .when(position.top(), |d| d.top(px(notice_top)))
+                .when(!position.top(), |d| d.bottom(px(notice_bottom)))
                 .flex()
                 .map(|d| match position.column() {
                     0 => d.justify_start(),
@@ -3588,19 +2839,10 @@ impl Render for Workspace {
             }))
             .on_scroll(cx.listener(|ws, event, _, cx| ws.on_swipe(event, cx)))
             .child(self.drag_input(cx))
-            .children(toolbar)
             .child(body)
             .children(shared_actions.then(|| self.floating_actions_footer(&theme, cx)))
-            .children(floating_bar.map(|bar| {
-                div()
-                    .id("floating-toolbar")
-                    .occlude()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .child(bar)
-            }))
+            .children(glow)
+            .children(floating)
             .children(notice)
             .children(self.key_hint(&theme))
             .children(self.render_find(&theme, cx))

@@ -396,8 +396,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let motion = self.status_motion(cx);
+        // Across the top or bottom, each program is one chip: its icon, title and mark, with
+        // the rest in its tooltip.
+        let horizontal = self.sidebar_horizontal() && !below_sessions;
         let rows = self.activity_rows();
-        let mut list = div().flex().flex_col().gap(px(2.));
+        let mut list = super::sidebar::sidebar_list(horizontal, if horizontal { 6. } else { 2. });
         let mut last_group = None;
         for row in &rows {
             if last_group != Some(row.state) {
@@ -405,28 +408,44 @@ impl Workspace {
                 list = list.child(
                     heading(name.to_owned(), theme)
                         .relative()
+                        .when(horizontal, |d| d.flex_none().py_0())
                         .child(self.track_bounds(format!("activity-group:{name}"), cx)),
                 );
                 last_group = Some(row.state);
             }
             let (host, session, block) = (row.host, row.session.clone(), row.block.clone());
             let id = format!("activity:{host}:{block}:{}", row.process);
+            let summary = [
+                Some(row.title.clone()),
+                row.detail.clone(),
+                Some(row.session_label.clone()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n");
             list = list.child(
                 div()
                     .id(SharedString::from(id.clone()))
                     .relative()
                     .flex()
-                    .items_start()
+                    .when(horizontal, |d| {
+                        d.flex_none()
+                            .items_center()
+                            .max_w(px(260.))
+                            .tooltip(crate::ui::components::tooltip(summary, None))
+                    })
+                    .when(!horizontal, |d| d.items_start())
                     .gap(px(8.))
                     .px(px(10.))
-                    .py(px(6.))
+                    .py(px(if horizontal { 4. } else { 6. }))
                     .rounded(theme.radius_small())
                     .cursor_pointer()
                     .hover(|d| d.bg(theme.overlay(0.06)))
                     .child(self.track_bounds(id, cx))
                     .child(crate::ui::program_icons::render_icon(
                         row.icon,
-                        20.,
+                        if horizontal { 16. } else { 20. },
                         theme.primary,
                         theme,
                         self.hosts.get(row.host).and_then(|host| {
@@ -450,7 +469,7 @@ impl Workspace {
                                     .whitespace_nowrap()
                                     .child(row.title.clone()),
                             )
-                            .children(row.detail.clone().map(|d| {
+                            .children(row.detail.clone().filter(|_| !horizontal).map(|d| {
                                 div()
                                     .text_size(px(11.))
                                     .text_color(theme.text_muted)
@@ -459,34 +478,41 @@ impl Workspace {
                                     .whitespace_nowrap()
                                     .child(d)
                             }))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme.text_muted)
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(row.session_label.clone()),
-                            )
-                            .when_some(row.message.clone(), |d, message| {
+                            .when(!horizontal, |d| {
                                 d.child(
                                     div()
-                                        .id("activity-message")
-                                        .mt(px(4.))
-                                        .px(px(6.))
-                                        .py(px(3.))
                                         .text_size(px(11.))
                                         .text_color(theme.text_muted)
-                                        .bg(theme.overlay(0.08))
-                                        .when(row.state == ProgramState::Working, |d| {
-                                            d.rounded_full().whitespace_nowrap().overflow_x_scroll()
-                                        })
-                                        .when(row.state != ProgramState::Working, |d| {
-                                            d.rounded(theme.radius_small())
-                                        })
-                                        .child(message),
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .child(row.session_label.clone()),
                                 )
-                            }),
+                            })
+                            .when_some(
+                                row.message.clone().filter(|_| !horizontal),
+                                |d, message| {
+                                    d.child(
+                                        div()
+                                            .id("activity-message")
+                                            .mt(px(4.))
+                                            .px(px(6.))
+                                            .py(px(3.))
+                                            .text_size(px(11.))
+                                            .text_color(theme.text_muted)
+                                            .bg(theme.overlay(0.08))
+                                            .when(row.state == ProgramState::Working, |d| {
+                                                d.rounded_full()
+                                                    .whitespace_nowrap()
+                                                    .overflow_x_scroll()
+                                            })
+                                            .when(row.state != ProgramState::Working, |d| {
+                                                d.rounded(theme.radius_small())
+                                            })
+                                            .child(message),
+                                    )
+                                },
+                            ),
                     )
                     .children(
                         row.mark
@@ -504,6 +530,7 @@ impl Workspace {
         if rows.is_empty() {
             list = list.child(
                 div()
+                    .flex_none()
                     .px(px(10.))
                     .py(px(8.))
                     .text_size(px(13.))
@@ -511,11 +538,8 @@ impl Workspace {
                     .child("No program needs you"),
             );
         }
-        let content = div()
-            .flex()
-            .flex_col()
+        let content = super::sidebar::sidebar_list(horizontal, if horizontal { 10. } else { 6. })
             .relative()
-            .gap(px(6.))
             .when(below_sessions, |d| {
                 d.flex_none()
                     .pt(px(10.))
@@ -527,11 +551,16 @@ impl Workspace {
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap(px(10.))
                     .px(px(6.))
-                    .pb(px(4.))
-                    .child(div().flex_1().child(title("Activity", theme)))
+                    .when(!horizontal, |d| d.pb(px(4.)))
+                    .child(
+                        div()
+                            .when(!horizontal, |d| d.flex_1())
+                            .child(title("Activity", theme)),
+                    )
                     .child(
                         small_icon_button(
                             "activity-close",

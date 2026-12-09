@@ -4,7 +4,7 @@ mod common;
 
 use common::{Harness, Sessions, focused_text};
 use rexia::{
-    settings::{Settings, ShellIconTheme, TabIconColor, ToolbarLayout},
+    settings::{Settings, ShellIconTheme, SidebarEdge, TabIconColor},
     ui::{
         theme::Theme,
         titles::Program,
@@ -158,7 +158,7 @@ fn tab_icons_count_color_and_follow_programs() {
         s.interface.shell_icon_theme = ShellIconTheme::Default
     });
     h.screenshot("tab-icons-default-artwork");
-    settings(&mut h, |s| s.interface.toolbar_layout = ToolbarLayout::Left);
+    settings(&mut h, |s| s.interface.sidebar_edge = SidebarEdge::Left);
     h.screenshot("tab-icons-vertical");
     h.press("q");
     h.wait_ui("shell after top exits", |ws| {
