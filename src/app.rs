@@ -75,6 +75,7 @@ pub fn run() -> anyhow::Result<()> {
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             cx.set_global(Theme::resolve(&noctalia::load(), &settings.themes));
+            gpui_wgpu::set_backdrop_blur_style(crate::compositor_blur::detect());
             cx.set_global(font_metrics);
             crate::ui::workspace::updates::Updater::global(&settings, cx);
             // rexia quits when its last window closes.

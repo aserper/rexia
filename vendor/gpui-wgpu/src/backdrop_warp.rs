@@ -14,8 +14,8 @@ use gpui::{Hsla, Quad};
 use std::num::NonZeroU64;
 
 /// The marker's hue and saturation: values no theme or element would pick together.
-pub const MARKER_HUE: f32 = 0.618_034;
-pub const MARKER_SATURATION: f32 = 0.314_159;
+const MARKER_HUE: f32 = 0.618_034;
+pub(crate) const MARKER_SATURATION: f32 = 0.314_159;
 
 /// The border color that marks a warp along `edge` (0 left, 1 right, 2 top, 3 bottom) at
 /// `strength`.

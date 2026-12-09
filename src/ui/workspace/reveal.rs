@@ -8,8 +8,8 @@ use crate::{
     ui::theme::Theme,
 };
 use gpui::{
-    AnimationExt as _, AnyElement, Bounds, Context, Pixels, Point, Size, Window, div, prelude::*,
-    px,
+    AnimationExt as _, AnyElement, BorderStyle, Bounds, Context, Corners, Edges, Pixels, Point,
+    Size, Window, canvas, div, prelude::*, px, quad,
 };
 use std::time::{Duration, Instant};
 
@@ -300,33 +300,15 @@ impl Workspace {
     ) -> AnyElement {
         let margin = px(FLOAT_MARGIN);
         let edge = self.settings.interface.sidebar_edge;
+        let radius = theme.radius_large();
         let panel = div()
             .id("sidebar-float")
             .occlude()
-            .absolute()
+            .size_full()
             .flex()
+            .when(!edge.horizontal(), |d| d.flex_col())
             .overflow_hidden()
-            .map(|d| match edge {
-                SidebarEdge::Left => d
-                    .flex_col()
-                    .top(margin)
-                    .bottom(margin)
-                    .left(margin)
-                    .w(px(width)),
-                SidebarEdge::Right => d
-                    .flex_col()
-                    .top(margin)
-                    .bottom(margin)
-                    .right(margin)
-                    .w(px(width)),
-                SidebarEdge::Top => d.left(margin).right(margin).top(margin).h(px(bar_height)),
-                SidebarEdge::Bottom => d
-                    .left(margin)
-                    .right(margin)
-                    .bottom(margin)
-                    .h(px(bar_height)),
-            })
-            .rounded(theme.radius_large())
+            .rounded(radius)
             .bg(self.sidebar_surface(theme))
             .border_1()
             .border_color(if theme.popup_borders {
@@ -338,6 +320,40 @@ impl Workspace {
             .shadow_lg()
             .child(self.track_bounds("sidebar-float".into(), cx))
             .child(content);
+        // Through a translucent panel, the panes behind it show blurred, as the compositor
+        // blurs what's behind a translucent window. The blur is asked of the renderer before
+        // the panel's surface is drawn over it.
+        let blur = (self.settings.interface.sidebar_opacity() < 1.).then(|| {
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    window.paint_quad(quad(
+                        bounds,
+                        Corners::all(radius),
+                        gpui::black(),
+                        Edges::default(),
+                        gpui_wgpu::backdrop_blur_marker(),
+                        BorderStyle::Solid,
+                    ));
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
+        let panel = div()
+            .absolute()
+            .map(|d| match edge {
+                SidebarEdge::Left => d.top(margin).bottom(margin).left(margin).w(px(width)),
+                SidebarEdge::Right => d.top(margin).bottom(margin).right(margin).w(px(width)),
+                SidebarEdge::Top => d.left(margin).right(margin).top(margin).h(px(bar_height)),
+                SidebarEdge::Bottom => d
+                    .left(margin)
+                    .right(margin)
+                    .bottom(margin)
+                    .h(px(bar_height)),
+            })
+            .children(blur)
+            .child(panel);
         let Some(slide) = self.reveal.slide.filter(Slide::running) else {
             return panel.into_any_element();
         };

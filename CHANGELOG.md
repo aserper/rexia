@@ -22,6 +22,9 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Under the edge's glow, the panes bend toward the edge like water drawn to the
   pointer. Settings › Interface › Sidebar › Bend the panes under the glow turns
   it off.
+- The floating sidebar slides in from its edge and back out, and takes Sidebar
+  opacity. Below 100%, the panes behind it show blurred the way the compositor
+  blurs: rexia reads niri's, umbriel's or Hyprland's blur settings.
 
 ### Changed
 

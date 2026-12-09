@@ -1,5 +1,6 @@
 //! rexia: a GPUI client for Rex.
 pub mod app;
+pub mod compositor_blur;
 pub mod keymap;
 pub mod noctalia;
 pub mod notify;

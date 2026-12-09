@@ -242,6 +242,30 @@ fn the_sidebar_lies_along_any_edge_and_shows_three_ways() {
     h.screenshot("sidebar-hover");
     pointer(&mut h, 150., 400.);
     assert!(revealed(&mut h), "it stays while the pointer is on it");
+
+    // Translucent, it shows the panes behind it blurred, as the compositor would.
+    settings(&mut h, |s| s.interface.sidebar_opacity = 0.5);
+    gpui_wgpu::set_backdrop_blur_style(Some(gpui_wgpu::BlurStyle {
+        passes: 3,
+        offset: 3.,
+        noise: 0.,
+        saturation: 1.,
+        brightness: 1.,
+        contrast: 1.,
+    }));
+    frames(&mut h, 100);
+    let blurred = h.screenshot("sidebar-hover-blurred");
+    gpui_wgpu::set_backdrop_blur_style(None);
+    // Settings applying again draws the window anew.
+    settings(&mut h, |s| s.interface.sidebar_opacity = 0.5);
+    frames(&mut h, 100);
+    let clear = h.screenshot("sidebar-hover-unblurred");
+    let panel = differing(&blurred, &clear, (40., 300., 200., 300.));
+    let outside = differing(&blurred, &clear, (400., 100., 600., 600.));
+    println!("blur: {panel} pixels differ in the panel, {outside} outside it");
+    assert!(panel > 1000, "the panes behind the panel are blurred");
+    assert_eq!(outside, 0, "and nothing else");
+    settings(&mut h, |s| s.interface.sidebar_opacity = 1.);
     pointer(&mut h, 800., 400.);
     assert!(!revealed(&mut h), "leaving it hides it");
     frames(&mut h, 32);

@@ -1,6 +1,7 @@
 // Modified for gpui-pre (snapshot of zed@d2a4fb6): adapt device queues and sRGB detection to wgpu 30.0.1.
 use crate::{
     CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext,
+    backdrop_blur::{self, BackdropBlur},
     backdrop_warp::{self, BackdropWarp},
 };
 use anyhow::{Context as _, Result};
@@ -199,6 +200,7 @@ struct WgpuResources {
     path_msaa_texture: Option<wgpu::Texture>,
     path_msaa_view: Option<wgpu::TextureView>,
     backdrop_warp: BackdropWarp,
+    backdrop_blur: BackdropBlur,
 }
 
 struct CachedTextureBindGroup {
@@ -1377,6 +1379,7 @@ impl WgpuRendererCore {
         });
         let max_texture_size = device.limits().max_texture_dimension_2d;
         let backdrop_warp = BackdropWarp::new(&device, target_format);
+        let backdrop_blur = BackdropBlur::new(&device, target_format);
 
         Self {
             resources: WgpuResources {
@@ -1395,6 +1398,7 @@ impl WgpuRendererCore {
                 path_msaa_texture: None,
                 path_msaa_view: None,
                 backdrop_warp,
+                backdrop_blur,
             },
             atlas,
             path_globals_offset,
@@ -1527,7 +1531,7 @@ impl WgpuRendererCore {
         frame: Option<&wgpu::Texture>,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
-        let mut warped = false;
+        let (mut warped, mut blurred) = (false, false);
         let mut instance_offset = 0;
         let instance_bindings = self
             .write_instances(scene, &mut instance_offset)
@@ -1570,15 +1574,18 @@ impl WgpuRendererCore {
 
             for batch in scene.batches() {
                 match batch {
-                    // A backdrop warp rides on a marked quad: the quads before it draw,
-                    // then the strip under it is copied and drawn back warped.
+                    // A backdrop warp or blur rides on a marked quad: the quads before it
+                    // draw, then what's under it is copied and drawn back changed. One of
+                    // each per frame, since each shares its uniform.
                     PrimitiveBatch::Quads(range) => {
                         let mut start = range.start;
                         for index in range.clone() {
-                            let Some(request) = backdrop_warp::Request::of(&scene.quads[index])
-                            else {
+                            let quad = &scene.quads[index];
+                            let warp = backdrop_warp::Request::of(quad);
+                            let blur = backdrop_blur::Request::of(quad);
+                            if warp.is_none() && blur.is_none() {
                                 continue;
-                            };
+                            }
                             self.draw_instances(
                                 &instance_bindings.quads,
                                 &self.resources().pipelines.quads,
@@ -1586,25 +1593,42 @@ impl WgpuRendererCore {
                                 &mut pass,
                             );
                             start = index + 1;
-                            let Some(frame) = frame.filter(|_| !warped) else {
+                            let warp = warp.filter(|_| !warped);
+                            let blur = blur.filter(|_| !blurred);
+                            let Some(frame) = frame.filter(|_| warp.is_some() || blur.is_some())
+                            else {
                                 continue;
                             };
-                            warped = true;
                             drop(pass);
                             let WgpuResources {
                                 device,
                                 queue,
                                 backdrop_warp,
+                                backdrop_blur,
                                 ..
                             } = &mut self.resources;
-                            backdrop_warp.apply(
-                                device,
-                                queue,
-                                &mut encoder,
-                                frame,
-                                frame_view,
-                                request,
-                            );
+                            if let Some(request) = warp {
+                                warped = true;
+                                backdrop_warp.apply(
+                                    device,
+                                    queue,
+                                    &mut encoder,
+                                    frame,
+                                    frame_view,
+                                    request,
+                                );
+                            }
+                            if let Some(request) = blur {
+                                blurred = true;
+                                backdrop_blur.apply(
+                                    device,
+                                    queue,
+                                    &mut encoder,
+                                    frame,
+                                    frame_view,
+                                    request,
+                                );
+                            }
                             pass = continue_pass(&mut encoder, frame_view);
                         }
                         self.draw_instances(
