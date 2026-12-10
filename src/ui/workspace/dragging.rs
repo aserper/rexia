@@ -5,7 +5,10 @@
 //! moves a few pixels, shows where it will land, and Escape cancels.
 use super::Workspace;
 use crate::{
-    rex::{host::shell_layout_for, view},
+    rex::{
+        host::{HostCommand, TRANSFER_WINDOW_REVISION, shell_layout_for},
+        view,
+    },
     ui::{theme::Theme, titles},
 };
 use gpui::{
@@ -14,6 +17,7 @@ use gpui::{
 use serde_json::json;
 use std::{
     collections::HashMap,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -178,6 +182,12 @@ pub enum Side {
 pub enum Landing {
     /// The tab goes just before this one, or last.
     TabBefore(Option<String>),
+    /// The tab goes before another session's tab, or at the end of its list.
+    TransferTab {
+        host: usize,
+        session: String,
+        before: Option<String>,
+    },
     /// The pane moves into this tab.
     IntoTab(String),
     /// The pane becomes a new tab, just before this one, or last.
@@ -301,6 +311,54 @@ impl Workspace {
     /// Where a dragged session would go: before the first row whose middle is past the
     /// pointer, among its own host's rows.
     fn sidebar_landing(&self, list: &SidebarList, id: &str, at: Point<Pixels>) -> Option<Landing> {
+        if let SidebarList::Tabs(host, source) = list
+            && !self.tabs_above()
+        {
+            let model = self.hosts.get(*host)?.handle.snapshot();
+            let horizontal = self.sidebar_horizontal();
+            let along = |point: Point<Pixels>| if horizontal { point.x } else { point.y };
+            for target in &model.sessions {
+                let session = &target.session_id;
+                if session == source {
+                    continue;
+                }
+                let Some(header) = self.element_bounds(&format!("session:{host}:{session}")) else {
+                    continue;
+                };
+                let before = if header.contains(&at) {
+                    None
+                } else {
+                    let Some(group) =
+                        self.element_bounds(&format!("session-group:{host}:{session}"))
+                    else {
+                        continue;
+                    };
+                    let mut area = group;
+                    if horizontal {
+                        area.size.width += ROW_GAP;
+                    } else {
+                        area.size.height += ROW_GAP;
+                    }
+                    if !area.contains(&at) {
+                        continue;
+                    }
+                    model.views.get(session).and_then(|view| {
+                        view.windows.iter().find_map(|window| {
+                            let bounds =
+                                self.element_bounds(&format!("side-tab:{}", window.id()))?;
+                            (along(at) < along(bounds.center())).then(|| window.id().to_owned())
+                        })
+                    })
+                };
+                return (!self.tab_transfer_pending
+                    && model.server_revision >= TRANSFER_WINDOW_REVISION)
+                    .then(|| Landing::TransferTab {
+                        host: *host,
+                        session: session.clone(),
+                        before,
+                    });
+            }
+        }
         let preview = self
             .session_preview
             .as_ref()
@@ -352,7 +410,10 @@ impl Workspace {
             });
         }
         let landing = self.sidebar_landing(&list, id, at);
-        let valid = landing.is_some();
+        let valid = matches!(
+            landing,
+            Some(Landing::SessionBefore(_) | Landing::TabBefore(_))
+        );
         let preview = self.session_preview.as_mut().unwrap();
         let start = self
             .moving
@@ -695,6 +756,79 @@ impl Workspace {
                     }
                 }
             }
+            (
+                Grab::SidebarTab(_, source, window),
+                Landing::TransferTab {
+                    host,
+                    session,
+                    before,
+                },
+            ) => {
+                self.session_preview = None;
+                let handle = self.hosts[host].handle.clone();
+                self.tab_transfer_pending = true;
+                // An empty New Window workspace normally restores its previous session.
+                // Suspend that fallback while the transfer may empty the source.
+                let mut fallback = None;
+                if self.active == host
+                    && self
+                        .new_window_session
+                        .as_ref()
+                        .is_some_and(|(created, _)| *created == source)
+                {
+                    fallback = self.new_window_session.take();
+                }
+                cx.spawn(async move |this, cx| {
+                    let (reply, answer) = tokio::sync::oneshot::channel();
+                    handle.send(HostCommand::TransferWindow {
+                        source: source.clone(),
+                        destination: session.clone(),
+                        window: window.clone(),
+                        before,
+                        reply,
+                    });
+                    let result = answer
+                        .await
+                        .unwrap_or_else(|_| Err("the host stopped".into()));
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.tab_transfer_pending = false;
+                        let Some(host) = ws
+                            .hosts
+                            .iter()
+                            .position(|entry| Arc::ptr_eq(&entry.handle.model, &handle.model))
+                        else {
+                            return;
+                        };
+                        let source_survives = result.is_err()
+                            || handle
+                                .snapshot()
+                                .views
+                                .get(&source)
+                                .is_some_and(|view| !view.windows.is_empty());
+                        if fallback.is_some()
+                            && ws.active == host
+                            && ws.new_window_session.is_none()
+                            && source_survives
+                        {
+                            ws.new_window_session = fallback;
+                        }
+                        if let Err(error) = result {
+                            ws.notice = Some(format!("Couldn't move the tab: {error}"));
+                            cx.notify();
+                        } else {
+                            // Transfer already focused the tab on Rex; only the local pin needs updating.
+                            if ws.pinned(host, &session) {
+                                handle.send(HostCommand::Pin {
+                                    session: session.clone(),
+                                    window: Some(window),
+                                });
+                            }
+                            ws.select_session(host, session, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
             (Grab::Pane(block), Landing::IntoTab(tab)) => {
                 let model = self.model();
                 let anchor = model.view().and_then(|v| v.window(&tab)).and_then(|w| {
@@ -793,8 +927,10 @@ impl Workspace {
     pub(super) fn render_drag(&self, theme: &Theme) -> Option<AnyElement> {
         let moving = self.moving.as_ref().filter(|m| m.active)?;
         if let Some((list, id)) = moving.grab.sidebar() {
-            if self.sidebar_landing(&list, id, moving.at).is_some()
-                && self.sidebar_drift(moving) < px(1.)
+            if matches!(
+                self.sidebar_landing(&list, id, moving.at),
+                Some(Landing::SessionBefore(_) | Landing::TabBefore(_))
+            ) && self.sidebar_drift(moving) < px(1.)
             {
                 return None;
             }
@@ -879,7 +1015,7 @@ impl Workspace {
                         .bg(theme.primary.opacity(0.18))
                         .into_any_element()
                 }),
-            Some(Landing::SessionBefore(_)) | None => None,
+            Some(Landing::SessionBefore(_) | Landing::TransferTab { .. }) | None => None,
         };
         let chip = div()
             .absolute()

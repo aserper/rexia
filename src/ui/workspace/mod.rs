@@ -186,6 +186,8 @@ pub struct Workspace {
     /// A tab or pane pressed for dragging, and the drag once it moves.
     moving: Option<dragging::Moving>,
     session_preview: Option<dragging::SessionPreview>,
+    /// Offer another cross-session drop only after the last one has settled focus and fallback.
+    tab_transfer_pending: bool,
     sidebar_drag_consumed: bool,
     /// The sidebar's edge while it's dragged, and the width it's being dragged to.
     sidebar_resizing: Option<sidebar_width::Resizing>,
@@ -440,6 +442,7 @@ impl Workspace {
             fetching_tabs: HashSet::new(),
             moving: None,
             session_preview: None,
+            tab_transfer_pending: false,
             sidebar_drag_consumed: false,
             sidebar_resizing: None,
             shortcut_return: false,
@@ -746,6 +749,17 @@ impl Workspace {
         );
         for (session, block) in visible {
             let shown = block.clone();
+            // A transferred tab keeps its block IDs, but its input target changed.
+            if self
+                .panes
+                .get(&block)
+                .is_some_and(|pane| pane.read(cx).session_id != session)
+            {
+                self.panes.remove(&block);
+                if self.focused.as_ref() == Some(&block) {
+                    self.focused = None;
+                }
+            }
             if !self.panes.contains_key(&block) {
                 let host = self.hosts[self.active].handle.clone();
                 let font = self.font.clone();

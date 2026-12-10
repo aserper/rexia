@@ -9,6 +9,8 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Drag a sidebar tab to another session on the same host. Drop it between tabs
+  to place it there, or on the session name to put it last.
 - Settings › Interface › Sidebar › Tabs: Above the panes. With the sidebar down a
   side, it then lists sessions only, each with its first tab's git branch or
   directory, and a click picks a session. Its tabs run across the top of the

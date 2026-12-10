@@ -226,6 +226,14 @@ impl Workspace {
                     window.request_animation_frame();
                 }
             }
+            let drop_target = match self.drag_landing() {
+                Some(dragging::Landing::TransferTab {
+                    host,
+                    session,
+                    before,
+                }) if host == index => Some((session, before)),
+                _ => None,
+            };
             for session in sessions {
                 let selected = active_host && model.selected.as_ref() == Some(&session.session_id);
                 let id = session.session_id.clone();
@@ -278,6 +286,12 @@ impl Workspace {
                             .when(tabs_above && selected, |d| {
                                 d.bg(theme.overlay(SIDEBAR_SELECTED)).text_color(theme.text)
                             })
+                            .when(
+                                drop_target.as_ref().is_some_and(|(target, before)| {
+                                    target == &id && before.is_none()
+                                }),
+                                |d| d.bg(theme.primary.opacity(0.18)),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -497,6 +511,25 @@ impl Workspace {
         let hover = self.dragging().is_none();
         let (_, tab_text, tab_height) = self.settings.interface.sidebar_text_size.metrics();
         let host_surface = theme.sidebar;
+        let insertion = match self.drag_landing() {
+            Some(dragging::Landing::TransferTab {
+                host,
+                session,
+                before,
+            }) if host == index && session == session_id => Some(before),
+            _ => None,
+        };
+        let gap = || {
+            div()
+                .flex_none()
+                .h(px(tab_height))
+                .when(horizontal, |d| d.w(px(120.)))
+                .rounded(theme.radius())
+                .border_1()
+                .border_color(theme.primary.opacity(0.5))
+                .bg(theme.primary.opacity(0.10))
+                .into_any_element()
+        };
         let mut rows = Vec::new();
         let preview = self.sidebar_preview_rows(
             dragging::SidebarList::Tabs(index, session_id.to_owned()),
@@ -513,6 +546,9 @@ impl Workspace {
         for (number, window) in tabs {
             let active = selected && view.active_window_id.as_deref() == Some(window.id());
             let window_id = window.id().to_owned();
+            if insertion.as_ref().and_then(|before| before.as_deref()) == Some(window.id()) {
+                rows.push(gap());
+            }
             let (label, path) = titles::sidebar_tab_title(window, model);
             // Across the bar a tab shows its title alone, as tab strips do.
             let path = path.filter(|_| !horizontal);
@@ -692,6 +728,9 @@ impl Workspace {
             );
         }
 
+        if insertion == Some(None) {
+            rows.push(gap());
+        }
         rows
     }
 }

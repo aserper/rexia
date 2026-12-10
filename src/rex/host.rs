@@ -351,6 +351,8 @@ impl PaneHandle {
     }
 }
 
+pub const TRANSFER_WINDOW_REVISION: u32 = 22;
+
 pub type Reply = oneshot::Sender<Result<Value, String>>;
 
 pub enum HostCommand {
@@ -375,6 +377,13 @@ pub enum HostCommand {
         revision: u32,
         method: String,
         payload: Value,
+        reply: Reply,
+    },
+    TransferWindow {
+        source: String,
+        destination: String,
+        window: String,
+        before: Option<String>,
         reply: Reply,
     },
     /// Typing, pasting and clicking in a pane: claims the block first if another client has it.
@@ -749,7 +758,7 @@ async fn run(
                             worker.size = Some((cols, rows, cell_width, cell_height));
                         }
                     }
-                    Ok(HostCommand::Call { reply: Some(reply), .. } | HostCommand::CreateSession { reply: Some(reply), .. } | HostCommand::CallAt { reply, .. }) => {
+                    Ok(HostCommand::Call { reply: Some(reply), .. } | HostCommand::CreateSession { reply: Some(reply), .. } | HostCommand::CallAt { reply, .. } | HostCommand::TransferWindow { reply, .. }) => {
                         let _ = reply.send(Err("Not connected. Try again once the host reconnects.".into()));
                     }
                     // Input typed while disconnected is dropped, never replayed later.
@@ -1392,6 +1401,39 @@ impl Host {
                 // Its answer may change what the usual connection can't see.
                 self.refresh_outbound(control).await;
             }
+            HostCommand::TransferWindow {
+                source,
+                destination,
+                window,
+                before,
+                reply,
+            } => {
+                let result = async {
+                    let (transfer, _events) = Control::connect_at(
+                        &self.endpoint,
+                        &self.identity,
+                        None,
+                        TRANSFER_WINDOW_REVISION,
+                    ).await?;
+                    let moved = async {
+                        transfer.value("session.attach", json!({"session_id": source})).await?;
+                        transfer.value("session.transfer_window", json!({"session_id": source,
+                            "to_session_id": destination, "window_id": window, "before_window_id": before, "focus": true})).await
+                    }.await;
+                    transfer.close();
+                    let value = moved?;
+                    // Apply both views before the caller selects or pins the moved tab.
+                    for id in [&source, &destination] {
+                        if floors.views.contains_key(id) {
+                            self.refresh_view(control, floors, id).await
+                        } else {
+                            self.attach(control, floors, id).await
+                        }.context("tab moved, but couldn't refresh its workspace")?;
+                    }
+                    Ok::<_, anyhow::Error>(value)
+                }.await;
+                let _ = reply.send(result.map_err(|error| format!("{error:#}")));
+            }
             HostCommand::Call {
                 method,
                 payload,
@@ -1638,11 +1680,12 @@ impl Host {
             }
             (visible, warm, known)
         });
+        // A window transfer keeps its block IDs but invalidates the old session's streams.
         let stale: Vec<String> = self
             .workers
-            .keys()
-            .filter(|id| !known.contains_key(*id))
-            .cloned()
+            .iter()
+            .filter(|(id, worker)| known.get(*id) != Some(&worker.session_id))
+            .map(|(id, _)| id.clone())
             .collect();
         for id in stale {
             self.workers.remove(&id);

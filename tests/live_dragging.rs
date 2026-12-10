@@ -221,3 +221,114 @@ fn tabs_and_panes_drag_into_place() {
     println!("tabs: {all:?}; the pane's own tab is {own}");
     drop(sessions);
 }
+
+#[test]
+fn sidebar_tab_moves_to_another_session() {
+    let Some(address) = common::server() else {
+        return;
+    };
+    let control = common::connect(&address);
+    let mut sessions = Sessions::create(&control, "rexia-drag-previous");
+    let previous = sessions.ids[0].clone();
+    let target = sessions.add("rexia-drag-target");
+    let added = common::request(
+        &control,
+        "session.new_window",
+        json!({"session_id": target, "layout": rexia::rex::host::shell_layout(), "focus": false}),
+    )
+    .unwrap();
+    let last = added["window_id"].as_str().unwrap().to_owned();
+    let view: rexia::rex::view::View = serde_json::from_value(
+        common::request(&control, "session.view", json!({"session_id": target})).unwrap(),
+    )
+    .unwrap();
+    let first = view.windows[0].id().to_owned();
+    let mut h = Harness::open(&address, &previous, 1280., 800.);
+    h.wait("the previous workspace open", active_tab);
+    h.run("client.window.new", Value::Null);
+    let original = h.window;
+    h.window = h.cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|window| window.downcast::<rexia::ui::workspace::Workspace>())
+            .find(|window| *window != original)
+            .expect("New Window opened its own workspace")
+    });
+    h.host =
+        h.cx.update(|cx| h.window.read(cx).unwrap().host().handle.clone());
+    let source = h.wait("the new window's fresh workspace", |m| {
+        m.selected
+            .clone()
+            .filter(|id| id != &previous && id != &target)
+    });
+    sessions.track(source.clone());
+    let tab = h.wait("the source tab", active_tab);
+    h.run("pane.split.right", Value::Null);
+    let blocks = h.wait("both panes in the source tab", |m| {
+        let blocks = blocks_of(m, &tab);
+        (blocks.len() == 2
+            && blocks.iter().all(|block| {
+                m.panes
+                    .get(block)
+                    .is_some_and(|pane| pane.snapshot().frame.is_some())
+            }))
+        .then_some(blocks)
+    });
+
+    let from = bounds(&mut h, format!("side-tab:{tab}")).center();
+    let first_row = bounds(&mut h, format!("side-tab:{first}"));
+    let last_row = bounds(&mut h, format!("side-tab:{last}"));
+    let to = point(
+        first_row.center().x,
+        (first_row.bottom() + last_row.top()) / 2.,
+    );
+    let header = bounds(&mut h, format!("session:0:{target}")).center();
+    drag_to(&mut h, from, header, Modifiers::default());
+    h.input(PlatformInput::MouseMove(MouseMoveEvent {
+        position: to,
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    }));
+    let shifted = bounds(&mut h, format!("side-tab:{last}"));
+    assert_eq!(
+        bounds(&mut h, format!("side-tab:{first}")).top(),
+        first_row.top()
+    );
+    assert!(shifted.top() >= last_row.top() + first_row.size.height);
+    release(&mut h, to);
+
+    let (order, moved) = h.wait_ui("the moved shell focused in the destination", |ws| {
+        assert!(ws.notice.is_none(), "{:?}", ws.notice);
+        let m = ws.model();
+        assert_ne!(m.selected.as_deref(), Some(previous.as_str()));
+        if m.selected.as_deref() == Some(target.as_str()) {
+            assert_eq!(active_tab(&m).as_deref(), Some(tab.as_str()));
+        }
+        (m.views.get(&source)?.window(&tab).is_none()
+            && m.selected.as_deref() == Some(target.as_str())
+            && active_tab(&m).as_deref() == Some(tab.as_str())
+            && !focused_text(&m).trim().is_empty()
+            && blocks.iter().all(|block| {
+                ws.element_bounds(&format!("header:{block}")).is_some()
+                    && m.panes
+                        .get(block)
+                        .is_some_and(|pane| pane.snapshot().frame.is_some())
+            }))
+        .then(|| (tabs(&m), blocks_of(&m, &tab)))
+    });
+    assert_eq!(order, [first, tab, last]);
+    assert_eq!(moved, blocks);
+    h.type_text("printf '%s-%s\\n' moved input");
+    h.press("enter");
+    h.wait("output from the moved shell", |m| {
+        focused_text(m).contains("moved-input").then_some(())
+    });
+    let opened = h.window;
+    h.window = original;
+    h.cx.update(|cx| {
+        opened
+            .update(cx, |ws, window, _| ws.close_window(window))
+            .unwrap()
+    });
+    drop(sessions);
+}
