@@ -1,6 +1,7 @@
 //! Settings › Server › Remote Address and Tailscale, against a server this test starts
 //! with REXIA_TEST_REX: a plain TCP listener, and built-in Tailscale pointed at a control
-//! server that isn't there, so nothing leaves this computer. Screenshots go to
+//! server that isn't there, so nothing leaves this computer, with connecting through it
+//! switched on. Screenshots go to
 //! REXIA_SHOT_DIR.
 mod common;
 
@@ -119,6 +120,27 @@ fn remote_addresses_and_tailscale_on_and_off() {
     let events = h.workspace(|ws| ws.model().tailscale_revision);
     println!("status events received: {events}");
     assert!(events > 0, "status changes arrive as events");
+
+    // Connecting through this server's Tailscale: on, and kept on when another setting
+    // changes, since every enable applies it. Not used until Tailscale runs.
+    update(&mut h, |ws, _, cx| ws.set_tailscale_outbound(true, cx));
+    h.wait_ui("outbound connections on", |ws| {
+        ws.outbound_on().then_some(())
+    });
+    println!("outbound on");
+    update(&mut h, |ws, _, cx| ws.set_tailscale_members(true, cx));
+    tailscale(&mut h, "tailnet members let in", |t| {
+        t["allow_tailnet_members"] == true
+    });
+    assert!(
+        h.workspace(|ws| ws.outbound_on()),
+        "changing access keeps outbound on"
+    );
+    assert_eq!(
+        rexia::rex::tailnet_relay::current(),
+        None,
+        "nothing goes through Tailscale that isn't running"
+    );
     // The section scrolls down to Tailscale's rows, under the pointer.
     h.input(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
         position: gpui::point(gpui::px(700.), gpui::px(400.)),

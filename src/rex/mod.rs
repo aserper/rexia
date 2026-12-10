@@ -13,5 +13,6 @@ pub mod onboarding;
 pub mod prompt;
 pub mod ssh_agent;
 pub mod stream;
+pub mod tailnet_relay;
 pub mod upload;
 pub mod view;

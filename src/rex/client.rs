@@ -147,6 +147,12 @@ pub struct Control {
 }
 
 pub fn hello(identity: &Identity, reconnect_token: Option<&str>) -> Value {
+    hello_at(identity, reconnect_token, API_REVISION)
+}
+
+/// HELLO for a connection that speaks API `revision`, for messages rexia's usual revision
+/// doesn't carry.
+fn hello_at(identity: &Identity, reconnect_token: Option<&str>, revision: u32) -> Value {
     let mut client = json!({
         "name": identity.name,
         "version": identity.version,
@@ -158,7 +164,7 @@ pub fn hello(identity: &Identity, reconnect_token: Option<&str>) -> Value {
     }
     let mut hello = json!({
         "type": "hello",
-        "api_revision": API_REVISION,
+        "api_revision": revision,
         "api_min_revision": MIN_API_REVISION,
         "client": client,
     });
@@ -176,8 +182,18 @@ impl Control {
         identity: &Identity,
         reconnect_token: Option<&str>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Event>)> {
+        Self::connect_at(endpoint, identity, reconnect_token, API_REVISION).await
+    }
+
+    /// Connect speaking API `revision` rather than rexia's usual one.
+    pub async fn connect_at(
+        endpoint: &Endpoint,
+        identity: &Identity,
+        reconnect_token: Option<&str>,
+        revision: u32,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Event>)> {
         let mut socket = endpoint::connect(endpoint, "/api/control", PROTOCOL).await?;
-        let greeting = hello(identity, reconnect_token).to_string();
+        let greeting = hello_at(identity, reconnect_token, revision).to_string();
         socket.send(Message::Text(greeting.into())).await?;
         let welcome = tokio::time::timeout(Duration::from_secs(8), async {
             loop {
@@ -215,8 +231,8 @@ impl Control {
         .await
         .context("Rex did not answer HELLO")??;
         anyhow::ensure!(
-            (MIN_API_REVISION..=API_REVISION).contains(&welcome.api_revision),
-            "this server speaks API revision {}, rexia needs {MIN_API_REVISION}–{API_REVISION}",
+            (MIN_API_REVISION..=revision).contains(&welcome.api_revision),
+            "this server speaks API revision {}, rexia needs {MIN_API_REVISION}–{revision}",
             welcome.api_revision
         );
 

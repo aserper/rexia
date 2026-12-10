@@ -1,6 +1,6 @@
 //! Settings › Server: the addresses other devices reach the server at, and built-in
-//! Tailscale: turning it on and off, signing in and out, the device's name and who may
-//! connect.
+//! Tailscale: turning it on and off, signing in and out, the device's name, who may
+//! connect, and whether rexia reaches tailnet hosts through it.
 use super::{
     Workspace,
     overlay::Overlay,
@@ -148,8 +148,15 @@ impl Workspace {
         self.tailscale_error = None;
         self.tailscale_busy = Some(method);
         cx.notify();
+        // Enabling applies `outbound`, which only a newer API revision than rexia's usual one
+        // carries; with it, the call goes over a connection at that revision.
+        let revision = (method == "server.tailscale.enable" && self.outbound_supported())
+            .then_some(crate::rex::tailnet_relay::OUTBOUND_REVISION);
         cx.spawn(async move |this, cx| {
-            let result = handle.request(method, args).await;
+            let result = match revision {
+                Some(revision) => handle.request_at(revision, method, args).await,
+                None => handle.request(method, args).await,
+            };
             let _ = this.update(cx, |ws, cx| {
                 ws.tailscale_busy = None;
                 if let Err(error) = result {
@@ -228,7 +235,37 @@ impl Workspace {
         if !tags.is_empty() {
             args["advertise_tags"] = json!(tags);
         }
+        self.keep_outbound(&mut args);
         self.tailscale_call("server.tailscale.enable", args, cx);
+    }
+
+    /// Whether the server can let this computer reach tailnet hosts through it.
+    fn outbound_supported(&self) -> bool {
+        self.model().server_revision >= crate::rex::tailnet_relay::OUTBOUND_REVISION
+    }
+
+    /// Whether the server lets this computer reach tailnet hosts through it, for tests too.
+    pub fn outbound_on(&self) -> bool {
+        self.model().tailscale_outbound
+    }
+
+    /// Every enable applies `outbound`, so calls about something else pass it on as it is.
+    fn keep_outbound(&self, args: &mut Value) {
+        if self.outbound_supported() {
+            args["outbound"] = json!(self.outbound_on());
+        }
+    }
+
+    /// Reach saved tailnet hosts through the server's built-in Tailscale, or not.
+    pub fn set_tailscale_outbound(&mut self, on: bool, cx: &mut Context<Self>) {
+        let members = self.tailscale_status().map_or(self.tailscale_members, |t| {
+            t["allow_tailnet_members"] == true
+        });
+        self.tailscale_call(
+            "server.tailscale.enable",
+            json!({"allow_tailnet_members": members, "outbound": on}),
+            cx,
+        );
     }
 
     /// Limit access to your Tailscale account, or let tailnet members in. While Tailscale
@@ -239,11 +276,9 @@ impl Workspace {
             .tailscale_status()
             .is_some_and(|t| t["state"] != "disabled");
         if running {
-            self.tailscale_call(
-                "server.tailscale.enable",
-                json!({"allow_tailnet_members": members}),
-                cx,
-            );
+            let mut args = json!({"allow_tailnet_members": members});
+            self.keep_outbound(&mut args);
+            self.tailscale_call("server.tailscale.enable", args, cx);
         } else {
             cx.notify();
         }
@@ -411,6 +446,31 @@ impl Workspace {
             })
             .into_any_element(),
         );
+        // Only this computer's own server can carry its connections onto the tailnet.
+        if local && on && self.outbound_supported() {
+            let outbound = self.outbound_on();
+            rows.push(
+                row(
+                    "tailscale-outbound",
+                    "Connect through this server's Tailscale",
+                    "rexia reaches your saved tailnet hosts through this server, without the \
+                     Tailscale app.",
+                    theme,
+                )
+                .child(
+                    button(
+                        "tailscale-outbound-toggle",
+                        if outbound { "On" } else { "Off" },
+                        outbound,
+                        theme,
+                    )
+                    .on_click(
+                        cx.listener(move |ws, _, _, cx| ws.set_tailscale_outbound(!outbound, cx)),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
         if let Some(Overlay::Settings(page)) = &self.overlay
             && local
         {

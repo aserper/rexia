@@ -82,6 +82,11 @@ pub struct PerformRequest {
 pub struct HostModel {
     pub connection: Connection,
     pub api_revision: u32,
+    /// The newest API revision the server speaks, which may be past rexia's.
+    pub server_revision: u32,
+    /// This computer's server lets its connections reach tailnet hosts through its
+    /// built-in Tailscale, which rexia's usual API revision doesn't say.
+    pub tailscale_outbound: bool,
     pub client_id: Option<String>,
     pub server: Value,
     pub sessions: Vec<SessionSummary>,
@@ -364,6 +369,14 @@ pub enum HostCommand {
         payload: Value,
         reply: Option<Reply>,
     },
+    /// A control method at API `revision`, over a connection of its own, for arguments and
+    /// results rexia's usual revision doesn't carry.
+    CallAt {
+        revision: u32,
+        method: String,
+        payload: Value,
+        reply: Reply,
+    },
     /// Typing, pasting and clicking in a pane: claims the block first if another client has it.
     Input {
         session_id: String,
@@ -470,6 +483,25 @@ impl HostHandle {
             method: method.into(),
             payload,
             reply: Some(reply),
+        });
+        answer
+            .await
+            .unwrap_or_else(|_| Err("the host stopped".into()))
+    }
+
+    /// Call a method at API `revision` and wait for its result.
+    pub async fn request_at(
+        &self,
+        revision: u32,
+        method: &str,
+        payload: Value,
+    ) -> Result<Value, String> {
+        let (reply, answer) = oneshot::channel();
+        self.send(HostCommand::CallAt {
+            revision,
+            method: method.into(),
+            payload,
+            reply,
         });
         answer
             .await
@@ -717,7 +749,7 @@ async fn run(
                             worker.size = Some((cols, rows, cell_width, cell_height));
                         }
                     }
-                    Ok(HostCommand::Call { reply: Some(reply), .. } | HostCommand::CreateSession { reply: Some(reply), .. }) => {
+                    Ok(HostCommand::Call { reply: Some(reply), .. } | HostCommand::CreateSession { reply: Some(reply), .. } | HostCommand::CallAt { reply, .. }) => {
                         let _ = reply.send(Err("Not connected. Try again once the host reconnects.".into()));
                     }
                     // Input typed while disconnected is dropped, never replayed later.
@@ -736,6 +768,38 @@ enum Stop {
 }
 
 impl Host {
+    /// A control method at API `revision`, over a short connection of its own.
+    async fn call_at(&self, revision: u32, method: &str, payload: Value) -> Result<Value> {
+        let (control, _events) =
+            Control::connect_at(&self.endpoint, &self.identity, None, revision).await?;
+        let value = control.value(method, payload).await;
+        control.close();
+        value
+    }
+
+    /// This computer's server's Tailscale status changed: tailnet hosts go through it while
+    /// its built-in Tailscale offers outbound connections. Whether it does shows only at a
+    /// newer API revision than rexia's usual one. Remote hosts' servers don't count.
+    async fn refresh_outbound(&self, control: &Control) {
+        use super::tailnet_relay;
+        let Endpoint::Unix(socket) = &self.endpoint else {
+            return;
+        };
+        let status = if control.welcome.api_server_revision >= tailnet_relay::OUTBOUND_REVISION {
+            self.call_at(tailnet_relay::OUTBOUND_REVISION, "server.status", json!({}))
+                .await
+                .ok()
+        } else {
+            None
+        };
+        let relay = status
+            .as_ref()
+            .and_then(|status| tailnet_relay::offered(socket, status));
+        let outbound = status.is_some_and(|status| status["tailscale"]["outbound"] == true);
+        self.shared.update(|m| m.tailscale_outbound = outbound);
+        tailnet_relay::set(relay);
+    }
+
     fn start_promptable(
         &self,
         control: &Control,
@@ -925,6 +989,7 @@ impl Host {
         self.workers.retain(|_, w| live.contains(&w.session_id));
         self.shared.update(|m| {
             m.api_revision = control.welcome.api_revision;
+            m.server_revision = control.welcome.api_server_revision;
             m.client_id = client_id;
             m.server = server;
             m.sessions = sessions;
@@ -940,6 +1005,7 @@ impl Host {
             }
             m.epoch += 1;
         });
+        self.refresh_outbound(control).await;
         if let Some(id) = selected
             && !floors.views.contains_key(&id)
         {
@@ -1228,6 +1294,7 @@ impl Host {
                     event.payload["tailscale"].clone()
                 };
                 if status.is_object() {
+                    self.refresh_outbound(control).await;
                     self.shared.update(|m| {
                         if !m.server.is_object() {
                             m.server = json!({});
@@ -1313,6 +1380,17 @@ impl Host {
                 && control.welcome.api_revision >= client::PROMPT_REVISION =>
             {
                 self.start_promptable(control, &method, payload, reply)?;
+            }
+            HostCommand::CallAt {
+                revision,
+                method,
+                payload,
+                reply,
+            } => {
+                let result = self.call_at(revision, &method, payload).await;
+                let _ = reply.send(result.map_err(|error| format!("{error:#}")));
+                // Its answer may change what the usual connection can't see.
+                self.refresh_outbound(control).await;
             }
             HostCommand::Call {
                 method,

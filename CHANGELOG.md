@@ -28,6 +28,11 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opacity. Below 100%, the panes behind it show blurred the way the compositor
   blurs: rexia reads niri's, umbriel's or Hyprland's blur settings.
 
+- Settings › Server › Tailscale › Connect through this server's Tailscale, as in
+  Rex for Mac. With this computer's Rex server on your tailnet through its
+  built-in Tailscale, rexia reaches your saved tailnet hosts through it, so the
+  computer doesn't need the Tailscale app.
+
 ### Changed
 
 - rexia has no toolbar. Tabs are in the sidebar wherever it lies, so they're no

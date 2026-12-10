@@ -434,6 +434,14 @@ async fn io(endpoint: &Endpoint) -> Result<Box<dyn Io>> {
             let port = url
                 .port_or_known_default()
                 .context("address needs a port")?;
+            // A tailnet host goes through this computer's server while it offers that.
+            if let Some(relay) = super::tailnet_relay::current()
+                && super::tailnet_relay::on_tailnet(host, relay.suffix.as_deref())
+            {
+                return Ok(Box::new(
+                    super::tailnet_relay::dial(&relay, host, port).await?,
+                ));
+            }
             let tcp = tokio::net::TcpStream::connect((host, port)).await?;
             tcp.set_nodelay(true)?;
             Ok(Box::new(tcp))
