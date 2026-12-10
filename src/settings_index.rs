@@ -78,6 +78,7 @@ pub fn group(path: &str) -> &'static str {
 
 const NAMES: &[(&str, &str, &str)] = &[
     ("interface.sidebar_edge", "sidebar-edge", "Sidebar position"),
+    ("interface.sidebar_tabs", "sidebar-tabs", "Tabs"),
     (
         "interface.sidebar_behavior",
         "sidebar-behavior",
@@ -523,6 +524,7 @@ pub fn search(query: &str) -> Vec<Entry> {
 pub fn choices(path: &str) -> Vec<Value> {
     let strings: &[&str] = match path {
         "interface.sidebar_edge" => &["left", "right", "top", "bottom"],
+        "interface.sidebar_tabs" => &["sidebar", "above"],
         "interface.sidebar_behavior" | "interface.pane_headers" => &["always", "hover", "hidden"],
         "interface.animation" => &["snappy", "natural", "off"],
         "interface.sidebar_text_size" => &["small", "medium", "large"],

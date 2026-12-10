@@ -80,6 +80,16 @@ pub enum HighlightAnimation {
     Instant,
 }
 
+/// Where a session's tabs are when the sidebar lies down a side: under the session in the
+/// sidebar, or across the top of the panes, with only sessions in the sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarTabs {
+    #[default]
+    Sidebar,
+    Above,
+}
+
 /// When the sidebar shows: always, beside the panes; when the pointer comes near its edge,
 /// floating over them; or only after Reveal Sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +477,7 @@ pub struct InterfaceSettings {
     pub sidebar_edge: SidebarEdge,
     #[serde(alias = "toolbar_behavior")]
     pub sidebar_behavior: SidebarBehavior,
+    pub sidebar_tabs: SidebarTabs,
     /// How close to its edge, in pixels, the pointer brings a sidebar shown on hover.
     pub reveal_distance: f32,
     /// How far from its edge, in pixels, the glow of a sidebar shown on hover begins.
@@ -519,6 +530,7 @@ impl Default for InterfaceSettings {
             sidebar_opacity: 1.,
             sidebar_edge: SidebarEdge::Left,
             sidebar_behavior: SidebarBehavior::Always,
+            sidebar_tabs: SidebarTabs::Sidebar,
             reveal_distance: 24.,
             glow_distance: 96.,
             bend_under_glow: true,

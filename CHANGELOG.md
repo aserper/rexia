@@ -7,6 +7,13 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Interface › Sidebar › Tabs: Above the panes. With the sidebar down a
+  side, it then lists sessions only, each with its first tab's git branch or
+  directory, and a click picks a session. Its tabs run across the top of the
+  panes, after its name, which opens Switch Session.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

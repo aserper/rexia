@@ -9,7 +9,8 @@ use crate::{
     rex::{activity::ProgramState, host::HostCommand},
     settings::{
         BlinkSpeed, FadeInactive, HighlightAnimation, HighlightColor, NoticePosition, PaddingFill,
-        PaneHeaders, PaneStyle, Settings, SidebarBehavior, SidebarEdge, StateActivity, TextStyles,
+        PaneHeaders, PaneStyle, Settings, SidebarBehavior, SidebarEdge, SidebarTabs, StateActivity,
+        TextStyles,
     },
     sound::{self, Cue},
     ui::{
@@ -1455,6 +1456,22 @@ impl Workspace {
                             cx,
                         ),
                     ];
+                    // Down a side, tabs can sit under their sessions or above the panes.
+                    if !i.sidebar_edge.horizontal() {
+                        rows.push(self.choice_row(
+                            "sidebar-tabs",
+                            "Tabs",
+                            "Above the panes, the sidebar lists sessions only.",
+                            &[
+                                (SidebarTabs::Sidebar, "In the sidebar"),
+                                (SidebarTabs::Above, "Above the panes"),
+                            ],
+                            i.sidebar_tabs,
+                            |s, v| s.interface.sidebar_tabs = v,
+                            theme,
+                            cx,
+                        ));
+                    }
                     match i.sidebar_behavior {
                         SidebarBehavior::Always => rows.push(self.toggle_row(
                             "sidebar",

@@ -197,10 +197,25 @@ struct TabSpot {
 }
 
 impl Workspace {
+    /// Whether a list runs across: everything along the top or bottom, and a session's
+    /// tabs above the panes when the sidebar down a side lists sessions only.
+    fn list_horizontal(&self, list: &SidebarList) -> bool {
+        match list {
+            SidebarList::Sessions(_) => self.sidebar_horizontal(),
+            SidebarList::Tabs(..) => self.sidebar_horizontal() || self.tabs_above(),
+        }
+    }
+
     /// How far a sidebar drag has strayed across its list, off the line its rows lie on.
     fn sidebar_drift(&self, moving: &Moving) -> Pixels {
         let delta = moving.at - moving.start;
-        if self.sidebar_horizontal() {
+        let horizontal = moving
+            .grab
+            .sidebar()
+            .map_or(self.sidebar_horizontal(), |(list, _)| {
+                self.list_horizontal(&list)
+            });
+        if horizontal {
             delta.y.abs()
         } else {
             delta.x.abs()
@@ -317,7 +332,7 @@ impl Workspace {
     fn update_session_preview(&mut self, list: SidebarList, id: &str, at: Point<Pixels>) {
         if self.session_preview.is_none() {
             let spots = self.sidebar_spots(&list);
-            let horizontal = self.sidebar_horizontal();
+            let horizontal = self.list_horizontal(&list);
             let gap = match spots.as_slice() {
                 [(_, first), (_, second), ..] if horizontal => second.left() - first.right(),
                 [(_, first), (_, second), ..] => second.top() - first.bottom(),
@@ -473,7 +488,7 @@ impl Workspace {
         let Some(view) = model.view() else {
             return Vec::new();
         };
-        let vertical = !self.sidebar_horizontal();
+        let vertical = !(self.sidebar_horizontal() || self.tabs_above());
         let spots: Vec<TabSpot> = view
             .windows
             .iter()

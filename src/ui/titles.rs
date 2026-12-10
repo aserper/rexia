@@ -155,6 +155,18 @@ fn sidebar_tab_title_with_preference(
     }
 }
 
+/// The directory a tab is in: its title pane's reported directory, else its program's.
+pub fn tab_directory(window: &Window, model: &HostModel) -> Option<String> {
+    let id = title_block(window)?.block_id.as_deref()?;
+    let state = model.blocks.get(id)?;
+    state
+        .pwd
+        .as_deref()
+        .filter(|path| !path.is_empty())
+        .or(state.process.cwd.as_deref().filter(|path| !path.is_empty()))
+        .map(str::to_owned)
+}
+
 /// The most urgent program status among a tab's panes.
 pub fn tab_activity<'m>(window: &Window, model: &'m HostModel) -> Option<&'m StatusRecord> {
     window

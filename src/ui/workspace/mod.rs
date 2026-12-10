@@ -41,6 +41,7 @@ mod ssh;
 pub mod ssh_questions;
 pub mod tab_hints;
 pub mod tab_icons;
+mod tab_strip;
 pub mod tailscale_notes;
 mod themes_page;
 pub mod updates;
@@ -270,6 +271,8 @@ pub struct Workspace {
     sessions_scroll: gpui::ScrollHandle,
     sidebar_scroll_target: Option<String>,
     sidebar_scroll_pending: bool,
+    /// Git branches by directory, with when each was read, for sessions' subtitles.
+    branches: RefCell<HashMap<String, (Instant, Option<String>)>>,
     pub notice: Option<String>,
     collapsed_notice: Option<String>,
     /// Dismisses the notice it was started for once it has been up long enough.
@@ -494,6 +497,7 @@ impl Workspace {
             sessions_scroll: gpui::ScrollHandle::new(),
             sidebar_scroll_target: None,
             sidebar_scroll_pending: false,
+            branches: RefCell::default(),
             notice: None,
             collapsed_notice: None,
             notice_timer: None,
@@ -2644,6 +2648,20 @@ impl Render for Workspace {
             (area, shared_actions)
         } else {
             self.render_panes(&model, &theme, cx)
+        };
+        // With sessions only in the sidebar, the selected one's tabs run above the panes.
+        let panes = if self.tabs_above() {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(self.render_tab_strip(&model, window, &theme, cx))
+                .child(panes)
+                .into_any_element()
+        } else {
+            panes
         };
         // The sidebar's surface spans the window, so the panes sit on it.
         let row = div()

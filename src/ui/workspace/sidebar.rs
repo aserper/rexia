@@ -26,6 +26,13 @@ impl Workspace {
         self.settings.interface.sidebar_edge.horizontal()
     }
 
+    /// Sessions only in the sidebar, down a side, with the selected one's tabs across the top
+    /// of the panes, as in herdr.
+    pub(super) fn tabs_above(&self) -> bool {
+        !self.sidebar_horizontal()
+            && self.settings.interface.sidebar_tabs == crate::settings::SidebarTabs::Above
+    }
+
     fn sidebar_settings_changed(&self, cx: &mut Context<Self>) {
         self.save_settings();
         cx.notify();
@@ -100,12 +107,15 @@ impl Workspace {
             {
                 continue;
             }
+            // Sessions listed alone show what their first tab is in, so all of them load.
+            let every = self.tabs_above();
             let sessions = model
                 .sessions
                 .iter()
                 .map(|s| s.session_id.clone())
                 .filter(|s| {
-                    !self.settings.sidebar.session_collapsed(id, s) && !model.views.contains_key(s)
+                    (every || !self.settings.sidebar.session_collapsed(id, s))
+                        && !model.views.contains_key(s)
                 })
                 .collect();
             wanted.push((index, Some(sessions)));

@@ -7,7 +7,7 @@ use super::{
     dragging, hover_card, muted_mark, sidebar::sidebar_list, tab_icons,
 };
 use crate::{
-    rex::{activity::ProgramState, host::HostModel},
+    rex::{activity::ProgramState, host::HostModel, view::View},
     ui::{
         components::{heading, small_icon_button},
         icons::icon,
@@ -99,6 +99,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let horizontal = self.sidebar_horizontal();
+        let tabs_above = self.tabs_above();
         let motion = self.status_motion(cx);
         let hover = self.dragging().is_none();
         let (session_text, tab_text, tab_height) =
@@ -229,8 +230,9 @@ impl Workspace {
                 let selected = active_host && model.selected.as_ref() == Some(&session.session_id);
                 let id = session.session_id.clone();
                 let expanded = !self.settings.sidebar.session_collapsed(host_id, &id);
-                // An expanded session's tabs carry its marks, as in Rex.
-                let activity = (!expanded)
+                // An expanded session's tabs carry its marks, as in Rex; with the tabs above
+                // the panes, the session carries them.
+                let activity = (!expanded || tabs_above)
                     .then(|| self.session_mark(index, &session.session_id, model))
                     .flatten();
                 let (offset, grabbed) = preview.as_ref().map_or((px(0.), false), |preview| {
@@ -262,7 +264,8 @@ impl Workspace {
                             .items_center()
                             .gap(px(4.))
                             .px(px(4.))
-                            .h(px(tab_height - 4.))
+                            .when(!tabs_above, |d| d.h(px(tab_height - 4.)))
+                            .when(tabs_above, |d| d.min_h(px(tab_height)).py(px(3.)))
                             .when(!horizontal, |d| d.mt(px(4.)))
                             .when(horizontal, |d| d.flex_none().max_w(px(200.)))
                             .rounded(theme.radius())
@@ -270,23 +273,57 @@ impl Workspace {
                             .text_color(theme.text_muted)
                             .when(hover, |d| d.hover(|d| d.bg(theme.overlay(SIDEBAR_HOVER))))
                             .when(grabbed, |d| d.bg(theme.overlay(0.16)))
+                            // A session picked like a tab shows it's the one on screen as the
+                            // active tab does.
+                            .when(tabs_above && selected, |d| {
+                                d.bg(theme.overlay(SIDEBAR_SELECTED)).text_color(theme.text)
+                            })
                             .child(
                                 div()
+                                    .flex()
+                                    .flex_col()
                                     .flex_1()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
                                     .pl(px(4.))
-                                    .text_size(px(session_text - 0.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(disclosure_color(
-                                        theme,
-                                        host_surface,
-                                        selected,
-                                        expanded,
-                                    ))
-                                    .child(session.label.clone()),
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .whitespace_nowrap()
+                                            .text_size(px(session_text - 0.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(disclosure_color(
+                                                theme,
+                                                host_surface,
+                                                selected,
+                                                expanded || tabs_above,
+                                            ))
+                                            .child(session.label.clone()),
+                                    )
+                                    .children(
+                                        tabs_above
+                                            .then(|| {
+                                                self.session_subtitle(
+                                                    index,
+                                                    &session.session_id,
+                                                    model,
+                                                )
+                                            })
+                                            .flatten()
+                                            .map(|subtitle| {
+                                                div()
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .whitespace_nowrap()
+                                                    .text_size(px(session_text - 1.5))
+                                                    .text_color(if selected {
+                                                        theme.primary
+                                                    } else {
+                                                        theme.text_muted
+                                                    })
+                                                    .child(subtitle)
+                                            }),
+                                    ),
                             )
                             .children(
                                 activity.map(|(state, badge)| {
@@ -370,235 +407,30 @@ impl Workspace {
                                 if ws.sidebar_drag_consumed {
                                     return;
                                 }
-                                ws.set_session_expanded(index, id.clone(), !expanded, cx);
+                                // With its tabs above the panes, a session is picked like a
+                                // tab rather than folded.
+                                if tabs_above {
+                                    ws.select_session(index, id.clone(), cx);
+                                } else {
+                                    ws.set_session_expanded(index, id.clone(), !expanded, cx);
+                                }
                             })),
                     );
-                if expanded && let Some(view) = model.views.get(&session.session_id) {
-                    let preview = self.sidebar_preview_rows(
-                        dragging::SidebarList::Tabs(index, session.session_id.clone()),
-                        view.windows.iter().map(|window| window.id()),
-                    );
-                    let mut tabs: Vec<_> = view.windows.iter().enumerate().collect();
-                    if let Some(preview) = &preview {
-                        tabs.sort_by_key(|(_, window)| {
-                            preview.order.iter().position(|id| id == window.id())
-                        });
-                        if preview.animating && !cx.reduce_motion() {
-                            window.request_animation_frame();
-                        }
-                    }
-                    let tab_text = if horizontal { tab_text - 0.5 } else { tab_text };
-                    for (number, window) in tabs {
-                        let active =
-                            selected && view.active_window_id.as_deref() == Some(window.id());
-                        let window_id = window.id().to_owned();
-                        let (label, path) = titles::sidebar_tab_title(window, model);
-                        // Across the bar a tab shows its title alone, as tab strips do.
-                        let path = path.filter(|_| !horizontal);
-                        let mark = self.tab_mark(index, window, model);
-                        let active_fill = theme.overlay(SIDEBAR_SELECTED);
-                        let (offset, grabbed) =
-                            preview.as_ref().map_or((px(0.), false), |preview| {
-                                preview.placement(&window_id, cx.reduce_motion())
-                            });
-                        session_group = session_group.child(
-                            div()
-                                .id(SharedString::from(format!("side-tab-{window_id}")))
-                                .group("side-tab")
-                                .when(horizontal, |d| {
-                                    d.left(offset).flex_none().min_w(px(120.)).max_w(px(220.))
-                                })
-                                .when(!horizontal, |d| d.top(offset))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .pl(px(6.))
-                                .pr(px(4.))
-                                .h(px(tab_height))
-                                .rounded(theme.radius())
-                                .border_1()
-                                .border_color(theme.text.opacity(0.))
-                                .cursor_pointer()
-                                .text_size(px(tab_text))
-                                .when(active, |d| {
-                                    d.bg(active_fill)
-                                        .border_color(theme.overlay(0.08))
-                                        .text_color(theme.text)
-                                })
-                                .when(!active, |d| {
-                                    d.text_color(theme.text.opacity(0.85)).when(hover, |d| {
-                                        d.hover(|d| d.bg(theme.overlay(SIDEBAR_HOVER)))
-                                    })
-                                })
-                                .when(grabbed, |d| {
-                                    d.bg(host_surface.blend(active_fill))
-                                        .when(self.sidebar_drag_has_ghost(), |d| d.opacity(0.))
-                                })
-                                .child({
-                                    let row_surface = if active {
-                                        host_surface.blend(active_fill)
-                                    } else {
-                                        host_surface
-                                    };
-                                    tab_icons::with_status(
-                                        tab_icons::render_icons(
-                                            &self.icons_for_tab(window, model, active, true),
-                                            self.settings.interface.shell_icon_theme,
-                                            if active { theme.text } else { theme.text_muted },
-                                            row_surface,
-                                            13.,
-                                            theme,
-                                        ),
-                                        tab_icons::stack_width(
-                                            13.,
-                                            tab_icons::icon_limit(&self.settings.interface, true),
-                                        ),
-                                        13.,
-                                        mark.map(|(state, _)| state),
-                                        row_surface,
-                                        motion,
-                                        theme,
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap(px(4.))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .when(path.is_some(), |d| d.max_w(relative(0.65)))
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
-                                                .child(label),
-                                        )
-                                        .children(path.map(|path| {
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
-                                                .text_color(theme.text_muted)
-                                                .child(path)
-                                        })),
-                                )
-                                .when(selected, |d| {
-                                    d.children(self.tab_hint_chip(number + 1, false, theme))
-                                })
-                                .when(self.tab_muted(index, window.id()), |d| {
-                                    d.child(muted_mark(theme.text_muted, theme))
-                                })
-                                .children(
-                                    mark.filter(|(state, _)| *state == ProgramState::Working)
-                                        .map(|(state, badge)| {
-                                            activity_mark(state, badge, motion, theme)
-                                        }),
-                                )
-                                // Close, shown while the pointer is on the row.
-                                .when(selected, |d| {
-                                    d.child(
-                                        div()
-                                            .invisible()
-                                            .when(hover, |d| {
-                                                d.group_hover("side-tab", |d| d.visible())
-                                            })
-                                            .child(
-                                                small_icon_button(
-                                                    SharedString::from(format!(
-                                                        "side-tab-close-{window_id}"
-                                                    )),
-                                                    "x",
-                                                    if active {
-                                                        theme.text
-                                                    } else {
-                                                        theme.text_muted
-                                                    },
-                                                    theme,
-                                                    {
-                                                        let id = window_id.clone();
-                                                        cx.listener(move |ws, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            ws.request_close(
-                                                                close_guard::CloseTarget::Tab(
-                                                                    id.clone(),
-                                                                ),
-                                                                cx,
-                                                            )
-                                                        })
-                                                    },
-                                                )
-                                                .tooltip(self.tip("client.tab.close", None)),
-                                            ),
-                                    )
-                                })
-                                .on_mouse_down(MouseButton::Left, {
-                                    let id = window_id.clone();
-                                    let session = session.session_id.clone();
-                                    cx.listener(move |ws, event: &gpui::MouseDownEvent, _, _| {
-                                        ws.tab_pressed(
-                                            &id,
-                                            active && index == ws.active,
-                                            event.click_count,
-                                        );
-                                        ws.press_sidebar_drag(
-                                            dragging::Grab::SidebarTab(
-                                                index,
-                                                session.clone(),
-                                                id.clone(),
-                                            ),
-                                            session.clone(),
-                                            event.position,
-                                        );
-                                    })
-                                })
-                                .when(selected, |d| {
-                                    d.on_mouse_down(MouseButton::Right, {
-                                        let id = window_id.clone();
-                                        cx.listener(
-                                            move |ws, event: &gpui::MouseDownEvent, _, cx| {
-                                                if index != ws.active {
-                                                    ws.switch_host(index, cx);
-                                                }
-                                                ws.open_tab_menu(id.clone(), event.position, cx);
-                                                cx.stop_propagation();
-                                            },
-                                        )
-                                    })
-                                })
-                                .when(selected && hover, |d| {
-                                    d.hoverable_tooltip(self.hover_card(
-                                        hover_card::CardTarget::Tab(window_id.clone()),
-                                        cx,
-                                    ))
-                                    .tooltip_show_delay(hover_card::SHOW_DELAY)
-                                })
-                                .relative()
-                                .child(self.track_bounds(format!("side-tab:{window_id}"), cx))
-                                .on_click(cx.listener({
-                                    let session = session.session_id.clone();
-                                    move |ws, event: &gpui::ClickEvent, window, cx| {
-                                        if ws.sidebar_drag_consumed {
-                                            return;
-                                        }
-                                        if selected {
-                                            ws.tab_clicked(
-                                                window_id.clone(),
-                                                event.click_count(),
-                                                window,
-                                                cx,
-                                            );
-                                        } else {
-                                            ws.select_session(index, session.clone(), cx);
-                                            ws.focus_tab(index, session.clone(), window_id.clone());
-                                        }
-                                    }
-                                })),
-                        );
-                    }
+                if expanded
+                    && !tabs_above
+                    && let Some(view) = model.views.get(&session.session_id)
+                {
+                    session_group = session_group.children(self.tab_rows(
+                        index,
+                        &session.session_id,
+                        view,
+                        model,
+                        selected,
+                        horizontal,
+                        window,
+                        theme,
+                        cx,
+                    ));
                 }
                 group = group.child(session_group);
             }
@@ -608,5 +440,258 @@ impl Workspace {
             list = list.child(heading("No hosts match", theme));
         }
         list
+    }
+
+    /// What a session in a sessions-only sidebar shows under its name: its first tab's git
+    /// branch on this computer, else that tab's directory.
+    fn session_subtitle(&self, index: usize, session: &str, model: &HostModel) -> Option<String> {
+        let first = model.views.get(session)?.windows.first()?;
+        let directory = titles::tab_directory(first, model)?;
+        let local = self.hosts.get(index)?.handle.endpoint.is_local();
+        if local && let Some(branch) = self.cached_branch(&directory) {
+            return Some(branch);
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        Some(match directory.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+                format!("~{rest}")
+            }
+            _ => directory,
+        })
+    }
+
+    /// The branch checked out at `directory`, read again every few seconds at most.
+    fn cached_branch(&self, directory: &str) -> Option<String> {
+        const FRESH: std::time::Duration = std::time::Duration::from_secs(5);
+        let mut cache = self.branches.borrow_mut();
+        if let Some((read, branch)) = cache.get(directory)
+            && read.elapsed() < FRESH
+        {
+            return branch.clone();
+        }
+        let branch = crate::git_branch::branch_at(std::path::Path::new(directory));
+        cache.insert(
+            directory.to_owned(),
+            (std::time::Instant::now(), branch.clone()),
+        );
+        branch
+    }
+
+    /// A session's tabs, down the sidebar or across it, or across the strip above the
+    /// panes: each with its icons, title, marks and close, selected, dragged and
+    /// right-clicked as tabs are.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tab_rows(
+        &self,
+        index: usize,
+        session_id: &str,
+        view: &View,
+        model: &HostModel,
+        selected: bool,
+        horizontal: bool,
+        frame: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let motion = self.status_motion(cx);
+        let hover = self.dragging().is_none();
+        let (_, tab_text, tab_height) = self.settings.interface.sidebar_text_size.metrics();
+        let host_surface = theme.sidebar;
+        let mut rows = Vec::new();
+        let preview = self.sidebar_preview_rows(
+            dragging::SidebarList::Tabs(index, session_id.to_owned()),
+            view.windows.iter().map(|window| window.id()),
+        );
+        let mut tabs: Vec<_> = view.windows.iter().enumerate().collect();
+        if let Some(preview) = &preview {
+            tabs.sort_by_key(|(_, window)| preview.order.iter().position(|id| id == window.id()));
+            if preview.animating && !cx.reduce_motion() {
+                frame.request_animation_frame();
+            }
+        }
+        let tab_text = if horizontal { tab_text - 0.5 } else { tab_text };
+        for (number, window) in tabs {
+            let active = selected && view.active_window_id.as_deref() == Some(window.id());
+            let window_id = window.id().to_owned();
+            let (label, path) = titles::sidebar_tab_title(window, model);
+            // Across the bar a tab shows its title alone, as tab strips do.
+            let path = path.filter(|_| !horizontal);
+            let mark = self.tab_mark(index, window, model);
+            let active_fill = theme.overlay(SIDEBAR_SELECTED);
+            let (offset, grabbed) = preview.as_ref().map_or((px(0.), false), |preview| {
+                preview.placement(&window_id, cx.reduce_motion())
+            });
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("side-tab-{window_id}")))
+                    .group("side-tab")
+                    .when(horizontal, |d| {
+                        d.left(offset).flex_none().min_w(px(120.)).max_w(px(220.))
+                    })
+                    .when(!horizontal, |d| d.top(offset))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(6.))
+                    .pr(px(4.))
+                    .h(px(tab_height))
+                    .rounded(theme.radius())
+                    .border_1()
+                    .border_color(theme.text.opacity(0.))
+                    .cursor_pointer()
+                    .text_size(px(tab_text))
+                    .when(active, |d| {
+                        d.bg(active_fill)
+                            .border_color(theme.overlay(0.08))
+                            .text_color(theme.text)
+                    })
+                    .when(!active, |d| {
+                        d.text_color(theme.text.opacity(0.85))
+                            .when(hover, |d| d.hover(|d| d.bg(theme.overlay(SIDEBAR_HOVER))))
+                    })
+                    .when(grabbed, |d| {
+                        d.bg(host_surface.blend(active_fill))
+                            .when(self.sidebar_drag_has_ghost(), |d| d.opacity(0.))
+                    })
+                    .child({
+                        let row_surface = if active {
+                            host_surface.blend(active_fill)
+                        } else {
+                            host_surface
+                        };
+                        tab_icons::with_status(
+                            tab_icons::render_icons(
+                                &self.icons_for_tab(window, model, active, true),
+                                self.settings.interface.shell_icon_theme,
+                                if active { theme.text } else { theme.text_muted },
+                                row_surface,
+                                13.,
+                                theme,
+                            ),
+                            tab_icons::stack_width(
+                                13.,
+                                tab_icons::icon_limit(&self.settings.interface, true),
+                            ),
+                            13.,
+                            mark.map(|(state, _)| state),
+                            row_surface,
+                            motion,
+                            theme,
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .when(path.is_some(), |d| d.max_w(relative(0.65)))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(label),
+                            )
+                            .children(path.map(|path| {
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .text_color(theme.text_muted)
+                                    .child(path)
+                            })),
+                    )
+                    .when(selected, |d| {
+                        d.children(self.tab_hint_chip(number + 1, false, theme))
+                    })
+                    .when(self.tab_muted(index, window.id()), |d| {
+                        d.child(muted_mark(theme.text_muted, theme))
+                    })
+                    .children(
+                        mark.filter(|(state, _)| *state == ProgramState::Working)
+                            .map(|(state, badge)| activity_mark(state, badge, motion, theme)),
+                    )
+                    // Close, shown while the pointer is on the row.
+                    .when(selected, |d| {
+                        d.child(
+                            div()
+                                .invisible()
+                                .when(hover, |d| d.group_hover("side-tab", |d| d.visible()))
+                                .child(
+                                    small_icon_button(
+                                        SharedString::from(format!("side-tab-close-{window_id}")),
+                                        "x",
+                                        if active { theme.text } else { theme.text_muted },
+                                        theme,
+                                        {
+                                            let id = window_id.clone();
+                                            cx.listener(move |ws, _, _, cx| {
+                                                cx.stop_propagation();
+                                                ws.request_close(
+                                                    close_guard::CloseTarget::Tab(id.clone()),
+                                                    cx,
+                                                )
+                                            })
+                                        },
+                                    )
+                                    .tooltip(self.tip("client.tab.close", None)),
+                                ),
+                        )
+                    })
+                    .on_mouse_down(MouseButton::Left, {
+                        let id = window_id.clone();
+                        let session = session_id.to_owned();
+                        cx.listener(move |ws, event: &gpui::MouseDownEvent, _, _| {
+                            ws.tab_pressed(&id, active && index == ws.active, event.click_count);
+                            ws.press_sidebar_drag(
+                                dragging::Grab::SidebarTab(index, session.clone(), id.clone()),
+                                session.clone(),
+                                event.position,
+                            );
+                        })
+                    })
+                    .when(selected, |d| {
+                        d.on_mouse_down(MouseButton::Right, {
+                            let id = window_id.clone();
+                            cx.listener(move |ws, event: &gpui::MouseDownEvent, _, cx| {
+                                if index != ws.active {
+                                    ws.switch_host(index, cx);
+                                }
+                                ws.open_tab_menu(id.clone(), event.position, cx);
+                                cx.stop_propagation();
+                            })
+                        })
+                    })
+                    .when(selected && hover, |d| {
+                        d.hoverable_tooltip(
+                            self.hover_card(hover_card::CardTarget::Tab(window_id.clone()), cx),
+                        )
+                        .tooltip_show_delay(hover_card::SHOW_DELAY)
+                    })
+                    .relative()
+                    .child(self.track_bounds(format!("side-tab:{window_id}"), cx))
+                    .on_click(cx.listener({
+                        let session = session_id.to_owned();
+                        move |ws, event: &gpui::ClickEvent, window, cx| {
+                            if ws.sidebar_drag_consumed {
+                                return;
+                            }
+                            if selected {
+                                ws.tab_clicked(window_id.clone(), event.click_count(), window, cx);
+                            } else {
+                                ws.select_session(index, session.clone(), cx);
+                                ws.focus_tab(index, session.clone(), window_id.clone());
+                            }
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        rows
     }
 }
