@@ -7,6 +7,8 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 
 - Settings › Themes › Different theme in light mode, for the interface and for
@@ -18,8 +20,8 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its hosts, sessions and tabs run across one row that scrolls sideways.
 - Sidebar behavior On hover: the window's edge glows as the pointer nears it,
   from the glow distance in, and within the reveal distance the sidebar floats
-  over the panes. Both distances are settings. Hidden
-  shows it only with Reveal Sidebar.
+  over the panes. Both distances are settings. Hidden shows it only with Reveal
+  Sidebar.
 - Under the edge's glow, the panes bend toward the edge like water drawn to the
   pointer. Settings › Interface › Sidebar › Bend the panes under the glow turns
   it off.
@@ -27,7 +29,6 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   away, while the edge's glow dissipates slowly under it. It takes Sidebar
   opacity. Below 100%, the panes behind it show blurred the way the compositor
   blurs: rexia reads niri's, umbriel's or Hyprland's blur settings.
-
 - Settings › Server › Tailscale › Connect through this server's Tailscale, as in
   Rex for Mac. With this computer's Rex server on your tailnet through its
   built-in Tailscale, rexia reaches your saved tailnet hosts through it, so the
@@ -102,7 +103,8 @@ and rexia adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Packages for Debian, Ubuntu, Fedora, openSUSE and Arch Linux, and an AppImage,
   for x86_64 and aarch64, installed with `curl -fsSL https://rexia.app/install.sh | sh`.
 
-[unreleased]: https://github.com/hackrdotsh/rexia/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/hackrdotsh/rexia/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hackrdotsh/rexia/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hackrdotsh/rexia/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/hackrdotsh/rexia/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hackrdotsh/rexia/releases/tag/v0.1.0
